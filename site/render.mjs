@@ -52,6 +52,40 @@ function esc(value) {
     .replace(/"/g, '&quot;');
 }
 
+// Static snippets arrive already highlighted from build.mjs (TanStack
+// Highlight, one <pre class="th-code"> tree per block). The editable
+// examples also carry a highlighted preview of the code, layered over
+// the textarea and re-rendered on input in the browser; the textarea
+// stays the source of truth for Run. There is no plain fallback: every
+// block must carry a registered language (build.mjs asserts this).
+let highlighter = null;
+
+export function setHighlighter(instance) {
+  highlighter = instance;
+}
+
+function highlightedBlock(code, lang) {
+  if (!highlighter) {
+    throw new Error(
+      'render.mjs: no highlighter registered (build.mjs sets one)',
+    );
+  }
+  if (!lang) {
+    throw new Error('render.mjs: code block without a language');
+  }
+  return highlighter.highlight(code, { lang }).html;
+}
+
+function highlightedInner(code, lang) {
+  const html = highlightedBlock(code, lang);
+  const start = html.indexOf('<code>') + '<code>'.length;
+  const end = html.lastIndexOf('</code>');
+  if (start >= end) {
+    throw new Error('render.mjs: highlighted output has no <code> body');
+  }
+  return html.slice(start, end);
+}
+
 function pageUrl(basePath, locale, slug) {
   const prefix = locale === 'ko' ? basePath + 'ko/' : basePath;
   return slug === 'index' ? prefix : prefix + slug + '/';
@@ -96,11 +130,16 @@ function exampleBlock(localeContent, key) {
     '">' +
     esc(key) +
     '</label>\n' +
+    '<div class="code-frame">' +
+    '<pre class="code-preview th-code" aria-hidden="true"><code>' +
+    highlightedInner(code, 'js') +
+    '</code></pre>\n' +
     '<textarea id="code-' +
     esc(key) +
-    '" class="code" rows="9" spellcheck="false">' +
+    '" class="code" rows="9" wrap="off" spellcheck="false">' +
     esc(code) +
     '</textarea>\n' +
+    '</div>\n' +
     '<div class="example-actions">\n' +
     '<button type="button" class="run">' +
     esc(localeContent.run) +
@@ -116,16 +155,20 @@ function exampleBlock(localeContent, key) {
 
 function serverSideBlocks(localeContent) {
   const side = localeContent.serverSide;
-  const block = (title, code) =>
-    '<h3>' + esc(title) + '</h3>\n<pre><code>' + esc(code) + '</code></pre>';
+  // php and csharp are shipped languages. jsp and vbscript are the
+  // site's own definitions (site/highlight/), registered in build.mjs:
+  // the JSP config snippet is JSON-shaped and tokenizes through the
+  // embedded json language; the Classic ASP snippet is VBScript.
+  const block = (title, code, lang) =>
+    '<h3>' + esc(title) + '</h3>\n' + highlightedBlock(code, lang);
   return (
-    block('PHP — src/adapters/php', side.php) +
+    block('PHP — src/adapters/php', side.php, 'php') +
     '\n' +
-    block('.NET — src/adapters/cs', side.csharp) +
+    block('.NET — src/adapters/cs', side.csharp, 'csharp') +
     '\n' +
-    block('JSP — src/adapters/jsp', side.jsp) +
+    block('JSP — src/adapters/jsp', side.jsp, 'jsp') +
     '\n' +
-    block('Classic ASP — src/adapters/asp', side.asp) +
+    block('Classic ASP — src/adapters/asp', side.asp, 'vbscript') +
     '\n<p>' +
     esc(side.footer) +
     '</p>'
@@ -158,6 +201,9 @@ export function renderPage({ locale, slug, basePath, header }) {
     '<link rel="stylesheet" href="' +
     esc(basePath) +
     'assets/site.css" />\n' +
+    '<link rel="stylesheet" href="' +
+    esc(basePath) +
+    'assets/highlight.css" />\n' +
     '</head>\n<body data-locale="' +
     locale +
     '" data-base-path="' +

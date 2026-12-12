@@ -68,6 +68,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.10",
+    "@tanstack/highlight": "1.2.12",
     "esbuild": "^0.28.2",
     "jsdom": "^31.0.1",
     "tsup": "^9.0.0",

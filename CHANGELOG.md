@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+* The demo site under `site/` now highlights its code with
+  `@tanstack/highlight` (1.2.12, a devDependency used only by the site
+  build, never by the published client bundle): static snippets are
+  highlighted at build time in `site/build.mjs`, and in the browser the
+  core entry plus only the `http`, `json` and `js` languages highlight
+  the editable previews (re-rendered on every keystroke) and the dynamic
+  request/response/output panels the Run button fills. The light/dark
+  theme follows the site's existing
+  `prefers-color-scheme` switch; snippet text is unchanged. Languages
+  the library does not ship — Classic ASP (VBScript) and JSP — get
+  definitions written against its API under `site/highlight/`, so every
+  snippet colours; the build fails if a snippet's language is
+  unregistered or yields no tokens.
+
 ## 3.3.0
 
 ### Added

@@ -98,9 +98,56 @@ textarea.code {
   color: var(--fg);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 0.9rem;
+  line-height: 1.45;
   min-height: 9rem;
+  overflow-x: auto;
   padding: 0.6rem;
+  position: relative;
+  tab-size: 2;
+  white-space: pre;
   width: 100%;
+  z-index: 1;
+}
+
+html.js textarea.code {
+  background: transparent;
+  caret-color: var(--fg);
+  color: transparent;
+}
+
+/* Selection stays readable over the coloured preview: a translucent
+   highlight keeps the preview's token colours visible underneath. */
+html.js textarea.code::selection {
+  background: color-mix(in srgb, var(--fg) 28%, transparent);
+  color: transparent;
+}
+
+/* Highlighted preview layered under the editable textarea. Both boxes
+   share font, size and padding so the caret tracks the coloured text;
+   the preview scrolls with the textarea (site/browser.ts). Until the
+   script runs, the textarea is fully opaque and readable. */
+.code-frame {
+  position: relative;
+}
+
+pre.code-preview {
+  background: var(--code-bg);
+  border: 1px solid var(--border);
+  border-radius: 0.375rem;
+  inset: 0;
+  margin: 0;
+  overflow: auto;
+  padding: 0.6rem;
+  pointer-events: none;
+  position: absolute;
+}
+
+pre.code-preview code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.9rem;
+  line-height: 1.45;
+  tab-size: 2;
+  white-space: pre;
 }
 
 button {
