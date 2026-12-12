@@ -219,8 +219,7 @@ function scriptRanges(code: string, base: number): TokenRange[] {
   // starting before an apostrophe owns it ("it's" stays one string),
   // and a comment owns everything to end-of-line, backslashes included.
   {
-    const lexical =
-      /'[^\x0a\x0d]*|\bREM[ \t]+[^\x0a\x0d]*|"(?:""|[^"\x0a\x0d])*(?:"|$)/gi;
+    const lexical = /'[^\n\r]*|\bREM[ \t]+[^\n\r]*|"(?:""|[^"\n\r])*(?:"|$)/gi;
     lexical.lastIndex = 0;
     for (;;) {
       const match = lexical.exec(code);
