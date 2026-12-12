@@ -170,6 +170,25 @@ for (const locale of ['en', 'ko']) {
   assertHighlighted(side.jsp, 'jsp', locale + ' server jsp');
   assertHighlighted(side.asp, 'vbscript', locale + ' server asp');
 }
+// VBScript lexical order: comments and strings share one pass, so a
+// string owns an apostrophe inside it and a comment runs to end-of-line
+// (a Windows path's backslash must not cut it short).
+{
+  const probe = `x = "it's fine" ' log at C:\\inetpub\\wwwroot\\path`;
+  const tokens = highlighter.tokenize(probe, { lang: 'vbscript' }).tokens;
+  const asString = tokens.find((t) => t.value === `"it's fine"`);
+  const asComment = tokens.find((t) => t.className === 'comment');
+  if (!asString || asString.className !== 'string') {
+    throw new Error(
+      'site build: probe string token missing: ' + JSON.stringify(tokens),
+    );
+  }
+  if (!asComment || !asComment.value.includes('C:\\inetpub\\wwwroot\\path')) {
+    throw new Error(
+      'site build: probe comment cut short: ' + JSON.stringify(tokens),
+    );
+  }
+}
 
 for (const locale of ['en', 'ko']) {
   for (const slug of pages) {

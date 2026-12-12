@@ -215,9 +215,26 @@ function scriptRanges(code: string, base: number): TokenRange[] {
       });
     }
   };
-  run(/'[^\\\n\r]*/g, 'comment');
-  run(/\bREM[ \t]+[^\n\r]*/gi, 'comment');
-  run(/"(?:""|[^"\n\r])*(?:"|$)/g, 'string');
+  // Comments and strings in ONE pass, earliest match wins: a string
+  // starting before an apostrophe owns it ("it's" stays one string),
+  // and a comment owns everything to end-of-line, backslashes included.
+  {
+    const lexical =
+      /'[^\x0a\x0d]*|\bREM[ \t]+[^\x0a\x0d]*|"(?:""|[^"\x0a\x0d])*(?:"|$)/gi;
+    lexical.lastIndex = 0;
+    for (;;) {
+      const match = lexical.exec(code);
+      if (!match) {
+        break;
+      }
+      const value = match[0];
+      addRange(ranges, occupied, {
+        start: match.index + base,
+        end: match.index + value.length + base,
+        className: value.startsWith('"') ? 'string' : 'comment',
+      });
+    }
+  }
   run(
     /(?<![\w.])(?:&[Hh][0-9A-Fa-f]+|&[Oo][0-7]+|\d+(?:\.\d*)?(?:[eE][+-]?\d+)?|\.\d+(?:[eE][+-]?\d+)?)(?![\w.])/g,
     'number',
