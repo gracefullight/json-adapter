@@ -64,6 +64,28 @@ export function setHighlighter(instance) {
   highlighter = instance;
 }
 
+// Versioned asset URLs (?v=<content hash>): the site is served with a
+// multi-hour cache on /assets/* (Cloudflare), so an unversioned URL can
+// pair new HTML with hours-old CSS/JS after a deploy. build.mjs computes
+// the hash of each asset file it writes and registers it here; renderPage
+// appends it as a query string (same file names, so nothing else has to
+// change). A referenced asset with no registered hash fails the build.
+let assetVersions = {};
+export function setAssetVersions(versions) {
+  assetVersions = versions;
+}
+function assetUrl(basePath, name) {
+  const version = assetVersions[name];
+  if (!version) {
+    throw new Error(
+      'render.mjs: asset "' +
+        name +
+        '" has no version — register it in build.mjs',
+    );
+  }
+  return esc(basePath) + 'assets/' + name + '?v=' + version;
+}
+
 function highlightedBlock(code, lang) {
   if (!highlighter) {
     throw new Error(
@@ -199,11 +221,11 @@ export function renderPage({ locale, slug, basePath, header }) {
     ' — JsonAdapter</title>\n' +
     alternates(basePath, slug) +
     '<link rel="stylesheet" href="' +
-    esc(basePath) +
-    'assets/site.css" />\n' +
+    assetUrl(basePath, 'site.css') +
+    '" />\n' +
     '<link rel="stylesheet" href="' +
-    esc(basePath) +
-    'assets/highlight.css" />\n' +
+    assetUrl(basePath, 'highlight.css') +
+    '" />\n' +
     '</head>\n<body data-locale="' +
     locale +
     '" data-base-path="' +
@@ -244,8 +266,8 @@ export function renderPage({ locale, slug, basePath, header }) {
     repoBase +
     '">github.com/gracefullight/json-adapter</a></p></footer>\n' +
     '<script src="' +
-    esc(basePath) +
-    'assets/site.js" data-locale="' +
+    assetUrl(basePath, 'site.js') +
+    '" data-locale="' +
     locale +
     '"></script>\n' +
     '</body>\n</html>\n'

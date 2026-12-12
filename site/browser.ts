@@ -162,8 +162,21 @@ function init(): void {
         preview.scrollTop = textarea.scrollTop;
         preview.scrollLeft = textarea.scrollLeft;
       };
+      // The preview is inset:0 in the frame, so it already tracks the
+      // textarea's size — including a manual resize — as long as the
+      // frame is exactly the textarea's box (both are display:block
+      // now). ResizeObserver pins the preview's explicit size to the
+      // textarea's anyway, so the two can never drift apart.
+      const syncSize = () => {
+        preview.style.width = textarea.offsetWidth + 'px';
+        preview.style.height = textarea.offsetHeight + 'px';
+      };
       textarea.addEventListener('scroll', syncScroll);
       textarea.addEventListener('input', renderPreview);
+      if (typeof ResizeObserver !== 'undefined') {
+        new ResizeObserver(syncSize).observe(textarea);
+      }
+      syncSize();
       renderPreview();
     }
     runButton.addEventListener('click', () => {

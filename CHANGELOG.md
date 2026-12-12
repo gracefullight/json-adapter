@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+* Fixed the demo site's editable examples: the highlighted preview and the textarea now share one box (the library's later-loaded base styles no longer shift the caret and selection off the coloured text, and no second border line shows), and every asset URL carries a content-hash `?v=` version so a deploy cannot pair new pages with hours-old cached CSS or JS.
+
 ### Changed
 
 * The demo site under `site/` now highlights its code with
