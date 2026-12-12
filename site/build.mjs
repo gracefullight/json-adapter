@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   copyFileSync,
   existsSync,
@@ -21,7 +22,7 @@ import { githubLightTheme } from '@tanstack/highlight/themes/github-light';
 import { build } from 'esbuild';
 import { jsp } from './highlight/jsp.ts';
 import { vbscript } from './highlight/vbscript.ts';
-import { renderPage, setHighlighter } from './render.mjs';
+import { renderPage, setAssetVersions, setHighlighter } from './render.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..');
@@ -135,6 +136,197 @@ if (result.errors.length > 0) {
   throw new Error('site bundle failed: ' + JSON.stringify(result.errors));
 }
 
+// Versioned asset URLs: /assets/* is cached for hours at the edge, so
+// pages reference each asset as assets/<name>?v=<short content hash>.
+// The hash is the first 12 hex chars of the file's SHA-256 — long enough
+// that a collision cannot resurrect stale CSS/JS. render.mjs fails the
+// build if a page references an asset with no registered version, and
+// the guard at the end of this build fails if a rendered page ever
+// references an asset without its ?v=.
+const ASSET_NAMES = ['site.css', 'highlight.css', 'site.js', 'json-adapter.js'];
+const assetVersions = {};
+for (const name of ASSET_NAMES) {
+  const file = join(outDir, 'assets', name);
+  if (!existsSync(file)) {
+    throw new Error('site build: missing asset assets/' + name);
+  }
+  assetVersions[name] = createHash('sha256')
+    .update(readFileSync(file))
+    .digest('hex')
+    .slice(0, 12);
+}
+setAssetVersions(assetVersions);
+
+// Overlay guard: the editable examples layer a highlighted preview
+// under a transparent textarea, and the two boxes must be identical or
+// the caret and selection sit off the coloured text. highlight.css
+// loads after site.css and the library's pre.th-code base rule sets
+// padding/background/color/overflow on the preview, so the shared
+// .code-frame textarea.code / pre.code-preview rule in site.css must
+// exist with the box properties, must out-specify every .th-code rule
+// that could match the preview for padding/font-size/line-height/
+// border, and must win on load order against any equally specific one.
+// This is a simple textual guard over the final CSS text; it protects
+// the alignment the owner's bot measured on the live site.
+function cssSpecificity(selector) {
+  const ids = (selector.match(/#[\w-]+/g) || []).length;
+  const classes = (selector.match(/\.[\w-]+/g) || []).length;
+  const pseudos = (selector.match(/:[\w-]+/g) || []).length;
+  const rest = selector.replace(/[#.][\w-]+/g, ' ').replace(/:[\w-]+/g, ' ');
+  const elements = (rest.match(/[a-zA-Z][\w-]*/g) || []).length;
+  return [ids, classes + pseudos, elements];
+}
+function compareSpecificity(a, b) {
+  for (let i = 0; i < 3; i++) {
+    if (a[i] !== b[i]) {
+      return a[i] - b[i];
+    }
+  }
+  return 0;
+}
+function parseCssRules(cssText) {
+  const rules = [];
+  const rulePattern = /([^{}]+)\{([^{}]*)\}/g;
+  for (const match of cssText.matchAll(rulePattern)) {
+    rules.push({
+      selectors: match[1]
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean),
+      body: match[2],
+      index: match.index,
+    });
+  }
+  return rules;
+}
+function declarationsOf(body) {
+  const declarations = {};
+  for (const part of body.split(';')) {
+    const colon = part.indexOf(':');
+    if (colon < 0) {
+      continue;
+    }
+    declarations[part.slice(0, colon).trim()] = part
+      .slice(colon + 1)
+      .trim()
+      .toLowerCase();
+  }
+  return declarations;
+}
+{
+  const siteCss = readFileSync(join(outDir, 'assets', 'site.css'), 'utf8');
+  const highlightCss = readFileSync(
+    join(outDir, 'assets', 'highlight.css'),
+    'utf8',
+  );
+  const documents = [
+    { name: 'site.css', text: siteCss },
+    { name: 'highlight.css', text: highlightCss },
+  ];
+  const rules = documents.flatMap((doc) =>
+    parseCssRules(doc.text).map((rule) => ({ ...rule, file: doc.name })),
+  );
+  const sharedSelector = '.code-frame pre.code-preview';
+  const shared = rules.find((rule) => rule.selectors.includes(sharedSelector));
+  if (!shared) {
+    throw new Error(
+      'site build: shared editor rule for "' +
+        sharedSelector +
+        '" is missing from site.css — the textarea and its preview must share one box rule',
+    );
+  }
+  const sharedDecls = declarationsOf(shared.body);
+  for (const property of [
+    'font-family',
+    'font-size',
+    'line-height',
+    'padding',
+    'margin',
+    'tab-size',
+    'white-space',
+    'box-sizing',
+  ]) {
+    if (!(property in sharedDecls)) {
+      throw new Error(
+        'site build: shared editor rule does not set ' +
+          property +
+          ' — the textarea and its highlighted preview can drift apart',
+      );
+    }
+  }
+  if (!/\bborder(?:-(?:top|right|bottom|left|width))?\s*:/.test(shared.body)) {
+    throw new Error(
+      'site build: shared editor rule does not set a border width',
+    );
+  }
+  const sharedSpec = cssSpecificity(sharedSelector);
+  const guarded = ['padding', 'font-size', 'line-height', 'border'];
+  for (const rule of rules) {
+    if (rule === shared) {
+      continue;
+    }
+    // A rule threatens the preview only if one of its selectors can
+    // match the <pre class="code-preview th-code"> element: it targets
+    // a pre (or no element) and mentions .th-code or .code-preview.
+    const threatening = rule.selectors.filter((selector) => {
+      // The threat is the library's .th-code base rule in the
+      // later-loaded highlight.css; the site's own preview rule
+      // legitimately restates the border colour on top of the shared
+      // transparent width.
+      if (!selector.includes('.th-code')) {
+        return false;
+      }
+      // Only a rule whose subject is the <pre> itself can set its box:
+      // .code-frame pre.code-preview code styles the inner <code>, and
+      // .th-code--line-numbers code styles that code too.
+      const subject = selector
+        .trim()
+        .split(/[\s>+~]+/)
+        .pop();
+      return /(?:^|\s)pre(?:\.|$|#|:)/.test(subject) || subject.startsWith('.');
+    });
+    if (threatening.length === 0) {
+      continue;
+    }
+    const decls = declarationsOf(rule.body);
+    const conflicts = guarded.filter(
+      (property) =>
+        property in decls ||
+        (property === 'border' &&
+          [
+            'border-top',
+            'border-right',
+            'border-bottom',
+            'border-left',
+            'border-width',
+          ].some((side) => side in decls)),
+    );
+    if (conflicts.length === 0) {
+      continue;
+    }
+    for (const selector of threatening) {
+      const spec = cssSpecificity(selector);
+      const cmp = compareSpecificity(spec, sharedSpec);
+      if (cmp > 0 || (cmp === 0 && rule.index >= shared.index)) {
+        throw new Error(
+          'site build: ' +
+            rule.file +
+            ' rule "' +
+            selector +
+            '" sets ' +
+            conflicts.join(', ') +
+            ' and would override the shared editor rule ' +
+            '(specificity ' +
+            spec.join('-') +
+            ' vs ' +
+            sharedSpec.join('-') +
+            ') — keep .code-frame pre.code-preview ahead of the library base styles',
+        );
+      }
+    }
+  }
+}
+
 const pages = [
   'index',
   'setup',
@@ -200,6 +392,42 @@ for (const locale of ['en', 'ko']) {
       mkdirSync(join(dir, slug), { recursive: true });
     }
     writeFileSync(join(dir, file), html);
+    // Fail the build if a page references an asset without its ?v=
+    // version: an unversioned URL can be served stale for hours (the
+    // /assets/* cache lifetime), pairing new HTML with old CSS/JS.
+    for (const name of ASSET_NAMES) {
+      const plain = 'assets/' + name + '"';
+      if (html.includes(plain)) {
+        throw new Error(
+          'site build: ' +
+            file +
+            ' references assets/' +
+            name +
+            ' without a ?v= version',
+        );
+      }
+    }
+  }
+}
+
+// Fail the build if any page references an asset that was not versioned.
+for (const locale of ['en', 'ko']) {
+  for (const slug of pages) {
+    const dir = locale === 'en' ? outDir : join(outDir, 'ko');
+    const file = slug === 'index' ? 'index.html' : slug + '/index.html';
+    const html = readFileSync(join(dir, file), 'utf8');
+    for (const ref of html.matchAll(/assets\/[\w.-]+(?:\?v=([\w-]+))?/g)) {
+      if (ref[1]) {
+        continue;
+      }
+      throw new Error(
+        'site build: ' +
+          file +
+          ' references "' +
+          ref[0] +
+          '" without a ?v= version',
+      );
+    }
   }
 }
 

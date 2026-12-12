@@ -91,25 +91,61 @@ code {
   font-size: 0.9em;
 }
 
-textarea.code {
-  background: var(--code-bg);
-  border: 1px solid var(--border);
+/* The textarea and the highlighted preview under it must be identical
+   boxes by construction, or the caret and selection drift from the
+   coloured text: one shared rule fixes font, size and padding for both
+   (and for the preview's <code>, whose font-size the generic `code`
+   rule above would otherwise shrink to 0.9em). The shared selectors
+   (.code-frame + .code-preview, two classes plus an element)
+   out-specify the library's pre.th-code base rule in highlight.css —
+   loaded after this file — and the preview rule below overrides every
+   property that base rule sets (padding, background, color,
+   overflow-x); site/build.mjs fails the build if either stops holding.
+   The border and background are drawn once, by the preview: the
+   textarea shares the 1px border width but keeps it transparent, so
+   the two borders coincide instead of doubling, and display:block
+   removes the inline baseline gap that made the frame taller than the
+   textarea. Until site/browser.ts adds html.js the textarea is opaque
+   and readable on its own. */
+.code-frame textarea.code,
+.code-frame pre.code-preview {
+  border: 1px solid transparent;
   border-radius: 0.375rem;
-  color: var(--fg);
+  box-sizing: border-box;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 0.9rem;
   line-height: 1.45;
-  min-height: 9rem;
-  overflow-x: auto;
+  margin: 0;
   padding: 0.6rem;
-  position: relative;
   tab-size: 2;
   white-space: pre;
+}
+
+.code-frame pre.code-preview code {
+  border: 0 solid transparent;
+  border-radius: 0;
+  box-sizing: border-box;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.9rem;
+  line-height: 1.45;
+  margin: 0;
+  padding: 0;
+  tab-size: 2;
+  white-space: pre;
+}
+
+.code-frame textarea.code {
+  background: var(--code-bg);
+  color: var(--fg);
+  display: block;
+  min-height: 9rem;
+  overflow: auto;
+  position: relative;
   width: 100%;
   z-index: 1;
 }
 
-html.js textarea.code {
+html.js .code-frame textarea.code {
   background: transparent;
   caret-color: var(--fg);
   color: transparent;
@@ -117,37 +153,34 @@ html.js textarea.code {
 
 /* Selection stays readable over the coloured preview: a translucent
    highlight keeps the preview's token colours visible underneath. */
-html.js textarea.code::selection {
+html.js .code-frame textarea.code::selection {
   background: color-mix(in srgb, var(--fg) 28%, transparent);
   color: transparent;
 }
 
-/* Highlighted preview layered under the editable textarea. Both boxes
-   share font, size and padding so the caret tracks the coloured text;
-   the preview scrolls with the textarea (site/browser.ts). Until the
-   script runs, the textarea is fully opaque and readable. */
+/* Highlighted preview layered under the editable textarea. It draws
+   the shared border and background (the textarea's are transparent)
+   and overrides every property the library's pre.th-code base rule in
+   highlight.css sets — overflow, overflow-x, padding, background,
+   color (and margin/border/border-radius/font-size/line-height
+   anywhere else it might) — marrying the th-code background and token
+   colours to the site's code background and the shared 0.6rem padding.
+   It fills the frame, which is exactly the textarea's box, and follows
+   it when the textarea is resized; the preview scrolls with the
+   textarea (site/browser.ts). */
 .code-frame {
   position: relative;
 }
 
-pre.code-preview {
+.code-frame pre.code-preview {
   background: var(--code-bg);
   border: 1px solid var(--border);
-  border-radius: 0.375rem;
+  color: var(--fg);
   inset: 0;
-  margin: 0;
   overflow: auto;
-  padding: 0.6rem;
+  overflow-x: auto;
   pointer-events: none;
   position: absolute;
-}
-
-pre.code-preview code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 0.9rem;
-  line-height: 1.45;
-  tab-size: 2;
-  white-space: pre;
 }
 
 button {
