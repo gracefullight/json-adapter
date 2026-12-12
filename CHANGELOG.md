@@ -11,7 +11,11 @@
   request/response/output panels the Run button fills are highlighted
   in the browser with the core entry plus only the `http` and `json`
   languages. The light/dark theme follows the site's existing
-  `prefers-color-scheme` switch; snippet text is unchanged.
+  `prefers-color-scheme` switch; snippet text is unchanged. Languages
+  the library does not ship — Classic ASP (VBScript) and JSP — get
+  definitions written against its API under `site/highlight/`, so every
+  snippet colours; the build fails if a snippet's language is
+  unregistered or yields no tokens.
 
 ## 3.3.0
 

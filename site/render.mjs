@@ -146,25 +146,20 @@ function exampleBlock(localeContent, key) {
 
 function serverSideBlocks(localeContent) {
   const side = localeContent.serverSide;
-  // The library ships php, csharp and json but no JSP or Classic ASP
-  // (VBScript) language. The JSP config snippet is JSON-shaped, so it
-  // uses json; Classic ASP has no close shipped language and stays
-  // plain (null lang) in the same block style.
+  // php and csharp are shipped languages. jsp and vbscript are the
+  // site's own definitions (site/highlight/), registered in build.mjs:
+  // the JSP config snippet is JSON-shaped and tokenizes through the
+  // embedded json language; the Classic ASP snippet is VBScript.
   const block = (title, code, lang) =>
-    '<h3>' +
-    esc(title) +
-    '</h3>\n' +
-    (lang
-      ? highlightedBlock(code, lang)
-      : '<pre><code>' + esc(code) + '</code></pre>');
+    '<h3>' + esc(title) + '</h3>\n' + highlightedBlock(code, lang);
   return (
     block('PHP — src/adapters/php', side.php, 'php') +
     '\n' +
     block('.NET — src/adapters/cs', side.csharp, 'csharp') +
     '\n' +
-    block('JSP — src/adapters/jsp', side.jsp, 'json') +
+    block('JSP — src/adapters/jsp', side.jsp, 'jsp') +
     '\n' +
-    block('Classic ASP — src/adapters/asp', side.asp, null) +
+    block('Classic ASP — src/adapters/asp', side.asp, 'vbscript') +
     '\n<p>' +
     esc(side.footer) +
     '</p>'
