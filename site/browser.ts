@@ -1,5 +1,5 @@
 import { type ExampleOutput, runSnippet } from './examples/runner';
-import { highlightHttpHead, highlightJson } from './highlight';
+import { highlightHttpHead, highlightJs, highlightJson } from './highlight';
 import type { SimulatedExchange } from './simulated-backend';
 
 function prettyBody(text: string): string {
@@ -145,19 +145,33 @@ function init(): void {
     }
     const initial = textarea.value;
     const preview = section.querySelector<HTMLElement>('.code-preview');
+    const renderPreview = () => {
+      if (!preview) {
+        return;
+      }
+      // A trailing newline must still show its empty last line; the
+      // zero-width space keeps the final line's height in the preview.
+      const value = textarea.value;
+      const text = value.endsWith('\n') ? value + '​' : value;
+      preview.innerHTML = '<code>' + highlightJs(text) + '</code>';
+      preview.scrollTop = textarea.scrollTop;
+      preview.scrollLeft = textarea.scrollLeft;
+    };
     if (preview) {
       const syncScroll = () => {
         preview.scrollTop = textarea.scrollTop;
         preview.scrollLeft = textarea.scrollLeft;
       };
       textarea.addEventListener('scroll', syncScroll);
-      syncScroll();
+      textarea.addEventListener('input', renderPreview);
+      renderPreview();
     }
     runButton.addEventListener('click', () => {
       void runExample(section);
     });
     resetButton?.addEventListener('click', () => {
       textarea.value = initial;
+      renderPreview();
       const exchangeBox = section.querySelector('.exchange');
       if (exchangeBox) {
         exchangeBox.innerHTML = '';

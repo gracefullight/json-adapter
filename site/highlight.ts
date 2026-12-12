@@ -1,13 +1,15 @@
 import { createHighlighter } from '@tanstack/highlight/core';
 import { http } from '@tanstack/highlight/languages/http';
+import { js } from '@tanstack/highlight/languages/js';
 import { json } from '@tanstack/highlight/languages/json';
 
-// The browser bundle only ever colours the Run panels: the request and
-// response heads are HTTP, their bodies (and the Output panel) are JSON.
-// Static snippets are highlighted at build time (site/build.mjs) with a
-// wider language set; those languages never reach the browser.
+// The browser bundle colours three things: the editable example
+// previews (js, re-rendered on every input), the Run panels' HTTP
+// heads, and their JSON bodies (and the Output panel). Static server
+// snippets are highlighted at build time (site/build.mjs) with a wider
+// language set; those languages never reach the browser.
 export const browserHighlighter = createHighlighter({
-  languages: [http, json],
+  languages: [http, json, js],
 });
 
 function innerHtml(html: string): string {
@@ -24,4 +26,8 @@ export function highlightJson(code: string): string {
 
 export function highlightHttpHead(code: string): string {
   return innerHtml(browserHighlighter.highlight(code, { lang: 'http' }).html);
+}
+
+export function highlightJs(code: string): string {
+  return innerHtml(browserHighlighter.highlight(code, { lang: 'js' }).html);
 }

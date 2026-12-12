@@ -98,9 +98,13 @@ textarea.code {
   color: var(--fg);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 0.9rem;
+  line-height: 1.45;
   min-height: 9rem;
+  overflow-x: auto;
   padding: 0.6rem;
   position: relative;
+  tab-size: 2;
+  white-space: pre;
   width: 100%;
   z-index: 1;
 }
@@ -111,9 +115,11 @@ html.js textarea.code {
   color: transparent;
 }
 
+/* Selection stays readable over the coloured preview: a translucent
+   highlight keeps the preview's token colours visible underneath. */
 html.js textarea.code::selection {
-  background: var(--fg);
-  color: var(--bg);
+  background: color-mix(in srgb, var(--fg) 28%, transparent);
+  color: transparent;
 }
 
 /* Highlighted preview layered under the editable textarea. Both boxes
@@ -130,7 +136,7 @@ pre.code-preview {
   border-radius: 0.375rem;
   inset: 0;
   margin: 0;
-  overflow: hidden;
+  overflow: auto;
   padding: 0.6rem;
   pointer-events: none;
   position: absolute;
@@ -139,6 +145,8 @@ pre.code-preview {
 pre.code-preview code {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 0.9rem;
+  line-height: 1.45;
+  tab-size: 2;
   white-space: pre;
 }
 

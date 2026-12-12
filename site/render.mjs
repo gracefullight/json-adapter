@@ -54,9 +54,10 @@ function esc(value) {
 
 // Static snippets arrive already highlighted from build.mjs (TanStack
 // Highlight, one <pre class="th-code"> tree per block). The editable
-// examples also carry a highlighted read-only preview of the initial
-// code, layered over the textarea; the textarea stays the source of
-// truth for Run. Without a highlighter both render plain escaped code.
+// examples also carry a highlighted preview of the code, layered over
+// the textarea and re-rendered on input in the browser; the textarea
+// stays the source of truth for Run. There is no plain fallback: every
+// block must carry a registered language (build.mjs asserts this).
 let highlighter = null;
 
 export function setHighlighter(instance) {
@@ -65,7 +66,12 @@ export function setHighlighter(instance) {
 
 function highlightedBlock(code, lang) {
   if (!highlighter) {
-    return '<pre><code>' + esc(code) + '</code></pre>';
+    throw new Error(
+      'render.mjs: no highlighter registered (build.mjs sets one)',
+    );
+  }
+  if (!lang) {
+    throw new Error('render.mjs: code block without a language');
   }
   return highlighter.highlight(code, { lang }).html;
 }
@@ -74,7 +80,10 @@ function highlightedInner(code, lang) {
   const html = highlightedBlock(code, lang);
   const start = html.indexOf('<code>') + '<code>'.length;
   const end = html.lastIndexOf('</code>');
-  return start < end ? html.slice(start, end) : esc(code);
+  if (start >= end) {
+    throw new Error('render.mjs: highlighted output has no <code> body');
+  }
+  return html.slice(start, end);
 }
 
 function pageUrl(basePath, locale, slug) {
@@ -127,7 +136,7 @@ function exampleBlock(localeContent, key) {
     '</code></pre>\n' +
     '<textarea id="code-' +
     esc(key) +
-    '" class="code" rows="9" spellcheck="false">' +
+    '" class="code" rows="9" wrap="off" spellcheck="false">' +
     esc(code) +
     '</textarea>\n' +
     '</div>\n' +

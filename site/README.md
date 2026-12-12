@@ -13,8 +13,10 @@ The GitHub Pages demo for JsonAdapter. The site is plain static files:
 - `examples/runner.ts` — runs a snippet through the real client
   (`src/`) with the simulated backend as its fetch implementation.
 - `browser.ts` — the page-side wiring for the Run buttons.
-- `highlight.ts` — the browser highlighter for the dynamic panels, built
-  from `@tanstack/highlight/core` plus only the `http` and `json` languages.
+- `highlight.ts` — the browser highlighter, built from
+  `@tanstack/highlight/core` plus the `http`, `json` and `js` languages:
+  `js` re-highlights the editable previews on every input, `http`/`json`
+  colour the dynamic Run panels.
 - `highlight/` — language definitions the library does not ship, written
   against its `LanguageDefinition` API: `vbscript.ts` (Classic ASP pages,
   `<% %>` blocks plus markup) and `jsp.ts` (JSP pages, scriptlets embedded
