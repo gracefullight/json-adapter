@@ -4,8 +4,10 @@
     "includes": [
       "**",
       "!**/dist",
+      "!**/site-dist",
       "!**/coverage",
       "!**/.qwen",
+      "!site/content.json",
       "!**/package-lock.json"
     ]
   },

@@ -8,8 +8,16 @@ import {
 } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createHighlighter } from '@tanstack/highlight/core';
+import { csharp } from '@tanstack/highlight/languages/csharp';
+import { js } from '@tanstack/highlight/languages/js';
+import { json } from '@tanstack/highlight/languages/json';
+import { php } from '@tanstack/highlight/languages/php';
+import { createThemeCss } from '@tanstack/highlight/theme';
+import { githubDarkTheme } from '@tanstack/highlight/themes/github-dark';
+import { githubLightTheme } from '@tanstack/highlight/themes/github-light';
 import { build } from 'esbuild';
-import { renderPage } from './render.mjs';
+import { renderPage, setHighlighter } from './render.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..');
@@ -40,8 +48,35 @@ writeFileSync(
 rmSync(outDir, { recursive: true, force: true });
 mkdirSync(join(outDir, 'assets'), { recursive: true });
 
+// Highlight static snippets at build time so the published HTML already
+// carries the token markup and needs no browser JavaScript for them.
+// Language choices: the editable examples are JavaScript (js); the server
+// page shows php, csharp, and a JSON-shaped JSP config (json). Classic
+// ASP (VBScript) has no shipped language and renders plain (see
+// render.mjs). The browser bundle registers only http+json (site/
+// highlight.ts) for the dynamic Run panels.
+setHighlighter(createHighlighter({ languages: [js, json, php, csharp] }));
+
 const css = readFileSync(join(here, 'assets', 'site.css'), 'utf8');
 writeFileSync(join(outDir, 'assets', 'site.css'), css);
+
+// TanStack theme variables: light on :root, dark under the site's
+// prefers-color-scheme media query (the site has no manual toggle).
+// createThemeCss emits one selector rule per theme, so the dark rule
+// gets a :root selector that the media query then scopes.
+const darkRule = createThemeCss({
+  themes: [{ selector: ':root', theme: githubDarkTheme }],
+  includeBaseStyles: false,
+});
+const themeCss =
+  createThemeCss({ light: githubLightTheme, includeBaseStyles: true }) +
+  '\n\n@media (prefers-color-scheme: dark) {\n' +
+  darkRule
+    .split('\n')
+    .map((line) => '  ' + line)
+    .join('\n') +
+  '\n}\n';
+writeFileSync(join(outDir, 'assets', 'highlight.css'), themeCss);
 copyFileSync(clientBundle, join(outDir, 'assets', 'json-adapter.js'));
 
 const result = await build({

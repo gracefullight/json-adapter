@@ -1,4 +1,5 @@
 import { type ExampleOutput, runSnippet } from './examples/runner';
+import { highlightHttpHead, highlightJson } from './highlight';
 import type { SimulatedExchange } from './simulated-backend';
 
 function prettyBody(text: string): string {
@@ -6,6 +7,35 @@ function prettyBody(text: string): string {
     return JSON.stringify(JSON.parse(text), null, 2);
   } catch {
     return text;
+  }
+}
+
+// The request/response panels are HTTP heads with a JSON body. Split at
+// the blank line so the head goes through the http language and the body
+// through json; a body that is not JSON stays escaped plain text.
+function highlightExchange(text: string): string {
+  const split = text.indexOf('\n\n');
+  if (split < 0) {
+    return highlightHttpHead(text);
+  }
+  const head = text.slice(0, split);
+  const body = text.slice(split + 2);
+  try {
+    JSON.parse(body);
+    return highlightHttpHead(head) + '\n\n' + highlightJson(body);
+  } catch {
+    return highlightHttpHead(head) + '\n\n' + escapeHtml(body);
+  }
+}
+
+// The Output panel shows the snippet's return value as JSON text; when
+// it is not JSON (a plain string result) it stays escaped plain text.
+function highlightOutput(text: string): string {
+  try {
+    JSON.parse(text);
+    return highlightJson(text);
+  } catch {
+    return escapeHtml(text);
   }
 }
 
@@ -33,13 +63,13 @@ function renderExchange(
   return (
     '<div class="exchange-part"><h4>' +
     escapeHtml(text.request) +
-    '</h4><pre>' +
-    escapeHtml(lines.join('\n')) +
+    '</h4><pre class="th-code">' +
+    highlightExchange(lines.join('\n')) +
     '</pre></div>' +
     '<div class="exchange-part"><h4>' +
     escapeHtml(text.response) +
-    '</h4><pre>' +
-    escapeHtml(responseLines.join('\n')) +
+    '</h4><pre class="th-code">' +
+    highlightExchange(responseLines.join('\n')) +
     '</pre></div>'
   );
 }
@@ -84,8 +114,8 @@ async function runExample(section: HTMLElement): Promise<void> {
     html +=
       '<div class="exchange-part"><h4>' +
       escapeHtml(text.output) +
-      '</h4><pre>' +
-      escapeHtml(result.output) +
+      '</h4><pre class="th-code">' +
+      highlightOutput(result.output) +
       '</pre></div>';
     exchangeBox.innerHTML = html;
   } catch (error) {
@@ -103,6 +133,7 @@ async function runExample(section: HTMLElement): Promise<void> {
 }
 
 function init(): void {
+  document.documentElement.classList.add('js');
   const sections = document.querySelectorAll<HTMLElement>('section.example');
   sections.forEach((section) => {
     const textarea =
@@ -113,6 +144,15 @@ function init(): void {
       return;
     }
     const initial = textarea.value;
+    const preview = section.querySelector<HTMLElement>('.code-preview');
+    if (preview) {
+      const syncScroll = () => {
+        preview.scrollTop = textarea.scrollTop;
+        preview.scrollLeft = textarea.scrollLeft;
+      };
+      textarea.addEventListener('scroll', syncScroll);
+      syncScroll();
+    }
     runButton.addEventListener('click', () => {
       void runExample(section);
     });
