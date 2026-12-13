@@ -402,12 +402,16 @@ try {
     Write-Host "whoami: $((& whoami 2>&1 | Out-String).Trim()) USERPROFILE=$env:USERPROFILE"
     Write-LocalDbInventory
 
-    # Probe the engine before anything else. A failed probe with NO
-    # engine binaries must install first (the image's SqlLocalDB.exe is
-    # tools-only); a failed probe WITH binaries falls through to the
-    # create/start dance below, which is for slow/dead starts.
-    if (-not (Test-EnginePresent)) {
-        Write-Host "no LocalDB engine binaries found; installing pinned SQL Server 2022 Express (LocalDB)"
+    # Probe the engine before anything else. The image's LocalDB binaries
+    # exist but its registry keys do not (inventory above), so SQLOLEDB
+    # cannot resolve the instance and every connection is refused. The
+    # pinned Express install registers the keys (and lays down the 16.x
+    # tools); run it before the first probe whenever no connection has
+    # succeeded yet. A runner whose LocalDB already answers skips it:
+    # the early probe below is the test, so try it first and install
+    # only on failure.
+    if (-not (Test-LocalDbConnection -InstanceName $InstanceName -Attempts 3)) {
+        Write-Host "LocalDB not answering; installing pinned SQL Server 2022 Express (LocalDB) to register it"
         Invoke-ExpressInstall -WorkDir $WorkDir
         if (-not (Test-EnginePresent)) {
             throw "Express install completed but no sqlservr.exe appeared beside any SqlLocalDB.exe; see the install logs under $WorkDir\downloads"
