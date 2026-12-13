@@ -259,10 +259,11 @@ jobs:
   # No download and no install step: the windows-2022 image's Visual
   # Studio 2022 provides the LocalDB Runtime component
   # (Microsoft.VisualStudio.Component.SQL.LocalDB.Runtime 17.14.36510.44,
-  # SqlLocalDB.exe) together with IIS Express, Node.js and SQLOLEDB;
-  # run-asp-conformance-sqlserver.ps1 creates/starts a LocalDB instance
-  # (ja-conf) and stops/deletes it afterwards. Any of the 147 cases (or
-  # the timeout probe) failing fails this job.
+  # SqlLocalDB.exe under Microsoft SQL Server\150\Tools\Binn; localdb
+  # version 15.0.4382.1) together with IIS Express, Node.js and SQLOLEDB;
+  # run-asp-conformance-sqlserver.ps1 starts the image's pre-created
+  # MSSQLLocalDB instance and stops it afterwards. Any of the 147 cases
+  # (or the timeout probe) failing fails this job.
   asp-sqlserver-conformance:
     runs-on: windows-2022
     steps:

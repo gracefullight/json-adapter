@@ -39,7 +39,9 @@
   TCP port for the 127.0.0.1 binding.
 
 .PARAMETER InstanceName
-  LocalDB instance name (default ja-conf).
+  LocalDB instance name (default MSSQLLocalDB, the instance LocalDB
+  creates automatically on first connect; the pre-created instance the
+  runner image already carries, so no create is needed there).
 
 .PARAMETER KeepSite
   Leave the built scratch site in place after the run (for debugging).
@@ -52,7 +54,7 @@
 param(
     [string]$WorkDir = (Join-Path $env:TEMP 'ja-asp-conformance-sqlserver'),
     [int]$Port = 18081,
-    [string]$InstanceName = 'ja-conf',
+    [string]$InstanceName = 'MSSQLLocalDB',
     [switch]$KeepSite
 )
 
@@ -216,19 +218,26 @@ try {
     Write-Host "SqlLocalDB instances (exit $($instancesRes.ExitCode)):`n$($instancesRes.Output)"
     Write-Host "whoami: $((& whoami 2>&1 | Out-String).Trim()) USERPROFILE=$env:USERPROFILE"
 
+    # Existence must be judged by the printed text, never the exit code:
+    # SqlLocalDB.exe info <name> exits 0 even for a missing instance
+    # (printing "doesn't exist!"), which is what stranded the earlier
+    # create branch. Instances are also per-user; the IIS Express worker
+    # runs as this same runner user by default (anonymous authentication
+    # with an empty userName inherits the process token), so the instance
+    # created here is the one the adapter connects to.
     $infoRes = Invoke-SqlLocalDb -Exe $sqlLocalDbExe -Arguments @('info', $InstanceName) -AllowFailure
-    if ($infoRes.ExitCode -ne 0) {
-        $createRes = Invoke-SqlLocalDb -Exe $sqlLocalDbExe -Arguments @('create', $InstanceName, '15.0')
+    if ($infoRes.Output -match "doesn't exist") {
+        $createRes = Invoke-SqlLocalDb -Exe $sqlLocalDbExe -Arguments @('create', $InstanceName, '15.0') -AllowFailure
+        Write-Host "create LocalDB instance $InstanceName (exit $($createRes.ExitCode)):`n$($createRes.Output)"
+        if ($createRes.ExitCode -ne 0) {
+            throw "SqlLocalDB create failed (exit $($createRes.ExitCode)): $($createRes.Output)"
+        }
         $instanceCreated = $true
-        Write-Host "created LocalDB instance $InstanceName`: $($createRes.Output)"
-    }
-    $infoRes = Invoke-SqlLocalDb -Exe $sqlLocalDbExe -Arguments @('info', $InstanceName) -AllowFailure
-    if ($infoRes.ExitCode -ne 0) {
-        # Creation was reported but the instance is invisible to the next
-        # call (a per-user registry mismatch): surface both outputs and
-        # the full instance list instead of guessing further.
-        $listRes = Invoke-SqlLocalDb -Exe $sqlLocalDbExe -Arguments @('info') -AllowFailure
-        throw "SqlLocalDB instance $InstanceName is not usable after create. Instance list (exit $($listRes.ExitCode)):`n$($listRes.Output)`nSecond info (exit $($infoRes.ExitCode)):`n$($infoRes.Output)"
+        $infoRes = Invoke-SqlLocalDb -Exe $sqlLocalDbExe -Arguments @('info', $InstanceName) -AllowFailure
+        if ($infoRes.Output -match "doesn't exist") {
+            $listRes = Invoke-SqlLocalDb -Exe $sqlLocalDbExe -Arguments @('info') -AllowFailure
+            throw "SqlLocalDB instance $InstanceName still invisible after create. Instance list (exit $($listRes.ExitCode)):`n$($listRes.Output)"
+        }
     }
     Write-Host "LocalDB instance $InstanceName info:`n$($infoRes.Output)"
     if ($infoRes.Output -notmatch 'Status:\s+Running') {
@@ -279,10 +288,12 @@ try {
     Write-Host "run-asp-conformance-sqlserver.ps1 failed: $($_.Exception.Message)"
     $exitCode = 1
 } finally {
-    # Stop the instance we started/created; LocalDB deletes an instance's
-    # files with it, and the scratch databases live under the instance
-    # folder, so nothing leaks between runs (a re-run recreates from zero,
-    # exactly like the SQLite run's fresh database files).
+    # Stop the instance we started; delete one only when we created it
+    # (the default MSSQLLocalDB instance is the image's own and stays).
+    # The suite's databases (ja_conf_main / ja_conf_other) persist in the
+    # instance across runs by design: the reset page drops and recreates
+    # every table before each case, exactly as the SQLite run recreates
+    # its database files, so no per-run database cleanup is needed.
     try {
         if ($instanceStarted) {
             Invoke-SqlLocalDb -Exe $sqlLocalDbExe -Arguments @('stop', $InstanceName) -AllowFailure | Out-Null

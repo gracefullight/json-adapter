@@ -68,8 +68,8 @@
   so the SQLite run and the other adapters never see it.
 
 .PARAMETER LocalDbInstance
-  LocalDB instance name for -SqlServer (default ja-conf, the same default
-  as run-asp-conformance-sqlserver.ps1).
+  LocalDB instance name for -SqlServer (default MSSQLLocalDB, the same
+  default as run-asp-conformance-sqlserver.ps1).
 
 .PARAMETER KeepSite
   Leave the built scratch site in place after the run (for debugging).
@@ -86,7 +86,7 @@ param(
     [string]$IisExpressExe,
     [string]$SqliteOdbcExe,
     [switch]$SqlServer,
-    [string]$LocalDbInstance = 'ja-conf',
+    [string]$LocalDbInstance = 'MSSQLLocalDB',
     [switch]$KeepSite
 )
 
