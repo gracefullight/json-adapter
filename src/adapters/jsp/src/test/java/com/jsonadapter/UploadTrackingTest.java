@@ -135,7 +135,7 @@ public class UploadTrackingTest {
                      "INSERT INTO ja_uploads (path, claimed, created_at) VALUES (?, ?, ?)")) {
             stmt.setString(1, path);
             stmt.setInt(2, claimed ? 1 : 0);
-            stmt.setTimestamp(3, Timestamp.valueOf(createdAt != null ? createdAt : "2026-12-12 00:00:00"));
+            stmt.setTimestamp(3, createdAt != null ? Timestamp.valueOf(createdAt) : Timestamp.from(java.time.Instant.now()));
             stmt.executeUpdate();
         }
     }
