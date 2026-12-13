@@ -149,13 +149,61 @@ function Wait-ForLocalDbInstance {
     # process's own bounded runtime); never a waiting command.
     for ($i = 1; $i -le $Attempts; $i++) {
         $res = Invoke-SqlLocalDb -Exe $Exe -Arguments @('info', $Name) -AllowFailure
-        if ($res.ExitCode -eq 0) {
-            # The info block labels the state "State:" (observed on the
-            # runner: "State:              Stopped" right after a start).
-            if ($res.Output -match '(?m)^State:\s+Running') { return $true }
+        if ($res.ExitCode -eq 0 -and $res.Output -match '(?m)^State:\s+Running') { return $true }
+    }
+    return $false
+}
+
+function Test-LocalDbConnection {
+    param([string]$InstanceName, [int]$Attempts = 15)
+    # Bounded retry of real SQLOLEDB connections (each with its own
+    # connect timeout), never a waiting command. A successful connect
+    # also auto-creates the instance (MSSQLLocalDB) and the ja_conf_main
+    # database, and holds the engine up for the probe's duration.
+    $connStr = "Provider=SQLOLEDB;Data Source=(localdb)\$InstanceName;Initial Catalog=ja_conf_main;Integrated Security=SSPI;Connect Timeout=10;"
+    for ($attempt = 1; $attempt -le $Attempts; $attempt++) {
+        try {
+            $conn = New-Object System.Data.OleDb.OleDbConnection($connStr)
+            $conn.Open()
+            $cmd = $conn.CreateCommand()
+            $cmd.CommandText = 'SELECT @@VERSION'
+            $versionText = [string]$cmd.ExecuteScalar()
+            $conn.Close()
+            Write-Host "SQLOLEDB probe ok (attempt $attempt): $($versionText.Split([Environment]::NewLine)[0])"
+            return $true
+        } catch {
+            Write-Host "SQLOLEDB probe attempt $attempt failed: $($_.Exception.Message)"
         }
     }
     return $false
+}
+
+function Write-LocalDbDiagnostics {
+   param([string]$Since)
+    # Recent SQL Server / LocalDB event-log entries: the only place a
+    # LocalDB engine that starts and dies explains itself (startup errors,
+    # service failures). Read-only and bounded.
+    try {
+        $events = Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = $Since; Level = 1, 2, 3 } -MaxEvents 40 -ErrorAction Stop
+        foreach ($ev in $events) {
+            $msg = ($ev.Message -replace '\s+', ' ').Trim()
+            if ($msg.Length -gt 300) { $msg = $msg.Substring(0, 300) }
+            Write-Host "event [$($ev.TimeCreated)] provider=$($ev.ProviderName) id=$($ev.Id): $msg"
+        }
+    } catch {
+        Write-Host "LocalDB diagnostics: no Application events readable ($($_.Exception.Message))"
+    }
+    try {
+        $sqlLog = Join-Path $env:LOCALAPPDATA 'Microsoft\Microsoft SQL Server Local DB\Instances\MSSQLLocalDB\error.log'
+        if (Test-Path $sqlLog) {
+            Write-Host "--- tail of $sqlLog ---"
+            Get-Content $sqlLog -Tail 60 | ForEach-Object { Write-Host $_ }
+        } else {
+            Write-Host "LocalDB diagnostics: no error.log at $sqlLog"
+        }
+    } catch {
+        Write-Host "LocalDB diagnostics: error.log unreadable ($($_.Exception.Message))"
+    }
 }
 
 function Assert-TimeoutProbe {
@@ -214,11 +262,26 @@ try {
     # Diagnostics up front (cheap real calls): which user/context the
     # instance registry answers to, since LocalDB instances are per-user
     # and a mismatch would strand the IIS worker on another registry.
+    $runStart = (Get-Date).AddMinutes(-2)
     $versionsRes = Invoke-SqlLocalDb -Exe $sqlLocalDbExe -Arguments @('versions') -AllowFailure
     Write-Host "SqlLocalDB versions (exit $($versionsRes.ExitCode)):`n$($versionsRes.Output)"
     $instancesRes = Invoke-SqlLocalDb -Exe $sqlLocalDbExe -Arguments @('info') -AllowFailure
     Write-Host "SqlLocalDB instances (exit $($instancesRes.ExitCode)):`n$($instancesRes.Output)"
     Write-Host "whoami: $((& whoami 2>&1 | Out-String).Trim()) USERPROFILE=$env:USERPROFILE"
+
+    # Probe first, before any explicit start: connecting to an
+    # auto-create instance (MSSQLLocalDB) creates and starts it, and the
+    # engine stays up while clients are connected. On the runner image a
+    # bare SqlLocalDB.exe start was observed to spawn the engine and
+    # report Stopped seconds later (empty pipe name), so the connection
+    # is the reliable start signal; the info poll below only confirms.
+    if (Test-LocalDbConnection -InstanceName $InstanceName) {
+        $instanceStarted = $true
+        Write-Host "LocalDB instance $InstanceName answering connections"
+    } else {
+        Write-Host "SQLOLEDB probe failed before explicit start; falling through to create/start"
+        Write-LocalDbDiagnostics -Since $runStart
+    }
 
     # Existence must be judged by the printed text, never the exit code:
     # SqlLocalDB.exe info <name> exits 0 even for a missing instance
@@ -266,29 +329,11 @@ try {
     }
     Write-Host "LocalDB instance $InstanceName running"
 
-    # --- Connection probe: the instance must actually answer ---
-    # A bounded retry of real SQLOLEDB connections (each with its own
-    # timeout), never a waiting command. This is also the moment the
-    # ja_conf_main database is auto-created, so a later suite failure
-    # cannot be mistaken for a missing database.
-    $probeConnStr = "Provider=SQLOLEDB;Data Source=(localdb)\$InstanceName;Initial Catalog=ja_conf_main;Integrated Security=SSPI;Connect Timeout=10;"
-    $probeOk = $false
-    foreach ($attempt in 1..15) {
-        try {
-            $probeConn = New-Object System.Data.OleDb.OleDbConnection($probeConnStr)
-            $probeConn.Open()
-            $probeCmd = $probeConn.CreateCommand()
-            $probeCmd.CommandText = 'SELECT @@VERSION'
-            $versionText = [string]$probeCmd.ExecuteScalar()
-            $probeConn.Close()
-            Write-Host "LocalDB connection probe ok (attempt $attempt): $($versionText.Split([Environment]::NewLine)[0])"
-            $probeOk = $true
-            break
-        } catch {
-            Write-Host "LocalDB connection probe attempt $attempt failed: $($_.Exception.Message)"
-        }
-    }
-    if (-not $probeOk) {
+    # --- Final confirmation: the instance must actually answer ---
+    # (The early probe above may already have succeeded; this re-check
+    # covers the create/start path and keeps one gate before the suite.)
+    if (-not (Test-LocalDbConnection -InstanceName $InstanceName)) {
+        Write-LocalDbDiagnostics -Since $runStart
         throw "LocalDB instance $InstanceName reports Running but SQLOLEDB cannot connect after bounded retries."
     }
 
