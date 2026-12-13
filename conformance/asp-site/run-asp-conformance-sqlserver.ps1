@@ -327,6 +327,15 @@ function Invoke-ExpressInstall {
             }
             Write-Host "media dir contents:"
             Get-ChildItem $mediaDir -Recurse -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  $($_.FullName) ($($_.Length) bytes)" }
+            Write-Host "searching for setup.exe under TEMP/RUNNER_TEMP/downloads parents:"
+            foreach ($searchRoot in @($env:TEMP, $env:RUNNER_TEMP, (Split-Path -Parent $WorkDir))) {
+                if (-not $searchRoot) { continue }
+                Get-ChildItem $searchRoot -Recurse -Filter 'setup.exe' -ErrorAction SilentlyContinue | Select-Object -First 5 | ForEach-Object { Write-Host "  found: $($_.FullName) ($($_.Length) bytes)" }
+            }
+            foreach ($searchRoot in @($env:TEMP, $env:RUNNER_TEMP)) {
+                if (-not $searchRoot) { continue }
+                Get-ChildItem $searchRoot -Recurse -Filter '*.cab' -ErrorAction SilentlyContinue | Select-Object -First 5 | ForEach-Object { Write-Host "  cab: $($_.FullName) ($($_.Length) bytes)" }
+            }
             throw "Express media download produced no setup.exe under $mediaDir; see the bootstrapper output above"
         }
     }
