@@ -4765,6 +4765,25 @@ Const JA_ADACT_REPEATABLE_READ = 65536
 ' back on every path. With total=false: no COUNT runs, size + 1 rows are
 ' fetched, at most size returned, and the envelope is
 ' { page, size, hasMore } with no total field.
+' SQL Server rejects ORDER BY inside a derived table unless TOP, OFFSET
+' or FOR XML is also present (error 1033), so the offset_fetch paging
+' dialect strips a trailing ORDER BY before wrapping the query as a
+' subquery for its COUNT and page queries (the outer ORDER BY (SELECT
+' NULL) / OFFSET carries the paging). Only a plain trailing ORDER BY is
+' stripped: a tail containing "(" (a subquery or function call) keeps
+' the SQL untouched, and every other dialect keeps its SQL exactly.
+Function JaStripOrderByForDerived(sqlText)
+    Dim pos, tail
+    JaStripOrderByForDerived = CStr(sqlText)
+    pos = InStr(1, CStr(sqlText), " ORDER BY ", vbTextCompare)
+    If pos > 0 Then
+        tail = Mid(CStr(sqlText), pos + 10)
+        If InStr(1, tail, "(", vbBinaryCompare) = 0 Then
+            JaStripOrderByForDerived = Left(CStr(sqlText), pos - 1)
+        End If
+    End If
+End Function
+
 Function JaExecutePaged(conn, sql, fragment, paramBindings, filterValues, pageNum, pageSize, wantTotal, config, timeoutSeconds)
     Dim res, countSql, cmdCount, rsCount, total, dialect
     Dim cmdPage, rsPage, rows, body, pageObj, offset, fv, extra, pagingExtra, pageSql
@@ -4819,8 +4838,12 @@ Function JaExecutePaged(conn, sql, fragment, paramBindings, filterValues, pageNu
         fetchSize = pageSize + 1
     End If
 
+    Dim innerSql
+    innerSql = CStr(sql)
+    If dialect = "offset_fetch" Then innerSql = JaStripOrderByForDerived(innerSql)
+
     If wantTotal Then
-        countSql = "SELECT COUNT(*) FROM (" & sql & ") AS ja_count"
+        countSql = "SELECT COUNT(*) FROM (" & innerSql & ") AS ja_count"
         Set extra = Server.CreateObject("Scripting.Dictionary")
         extra.Add "__count", 0
         ' The fragment marker inside the count template is replaced by the walk.
@@ -4871,7 +4894,7 @@ Function JaExecutePaged(conn, sql, fragment, paramBindings, filterValues, pageNu
     Set pagingExtra = Server.CreateObject("Scripting.Dictionary")
     If dialect = "offset_fetch" Then
         ' OFFSET ? ROWS FETCH NEXT ? ROWS ONLY takes offset then size.
-        pageSql = "SELECT * FROM (" & sql & ") AS ja_page ORDER BY (SELECT NULL) OFFSET ? ROWS FETCH NEXT ? ROWS ONLY"
+        pageSql = "SELECT * FROM (" & innerSql & ") AS ja_page ORDER BY (SELECT NULL) OFFSET ? ROWS FETCH NEXT ? ROWS ONLY"
         pagingExtra.Add "0", offset
         pagingExtra.Add "1", fetchSize
     Else
