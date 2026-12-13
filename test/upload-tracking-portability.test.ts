@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 // LIMITs elsewhere in the engines are dialect-gated and out of scope.
 const TRACKING_SOURCES = [
   'src/adapters/php/src/upload_handler.php',
-  'src/adapters/php/src/query_v3.php',
+  'src/adapters/php/src/query.php',
   'src/adapters/cs/JsonAdapter/UploadHandler.cs',
   'src/adapters/cs/JsonAdapter/QueryEngineV3.cs',
   'src/adapters/jsp/src/main/java/com/jsonadapter/UploadHandler.java',
