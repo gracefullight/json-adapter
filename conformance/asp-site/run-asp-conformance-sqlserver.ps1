@@ -200,7 +200,7 @@ function Invoke-ExpressInstall {
     New-Item -ItemType Directory -Force $installLogDir | Out-Null
     $setupArgs = '/Q /IACCEPTSQLSERVERLICENSETERMS /ACTION=Install /FEATURES=SQLEngine /INSTANCENAME=SQLEXPRESS ' +
         '/SQLSVCACCOUNT="NT AUTHORITY\SYSTEM" /SQLSYSADMINACCOUNTS="BUILTIN\Administrators" ' +
-        '/TCPENABLED=1 /UPDATEENABLED=0 /SUPPRESSREBOOT'
+        '/TCPENABLED=1 /UPDATEENABLED=0'
     Write-Host "installing SQL Server Express SQLEXPRESS (silent): $setupExe $setupArgs"
     $installOutFile = Join-Path $downloadDir 'express-install.out.txt'
     $installErrFile = Join-Path $downloadDir 'express-install.err.txt'
