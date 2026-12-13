@@ -172,16 +172,35 @@ try {
     Write-Host "SqlLocalDB.exe: $sqlLocalDbExe"
 
     # --- LocalDB instance: create (idempotent), start, await Running ---
+    # The create output follows Microsoft's documented pattern
+    # (SqlLocalDB.exe create <name> 15.0, then an explicit start); a bare
+    # create defaults the instance version, which can resolve to an
+    # engine the image lacks, so pin the major version the runner ships.
     $infoOut = & $sqlLocalDbExe info $InstanceName 2>&1
     if ($LASTEXITCODE -ne 0) {
-        Invoke-SqlLocalDb -Exe $sqlLocalDbExe -Arguments @('create', $InstanceName) | Out-Null
+        Invoke-SqlLocalDb -Exe $sqlLocalDbExe -Arguments @('create', $InstanceName, '15.0') | Out-Null
         $instanceCreated = $true
         Write-Host "created LocalDB instance $InstanceName"
     }
     $infoOut = & $sqlLocalDbExe info $InstanceName 2>&1
     if ($LASTEXITCODE -ne 0) { throw "SqlLocalDB instance $InstanceName is not usable: $infoOut" }
+    Write-Host "LocalDB instance $InstanceName info:`n$($infoOut | Out-String)"
     if (($infoOut | Out-String) -notmatch 'Status:\s+Running') {
-        Invoke-SqlLocalDb -Exe $sqlLocalDbExe -Arguments @('start', $InstanceName) | Out-Null
+        $startOut = & $sqlLocalDbExe start $InstanceName 2>&1
+        if ($LASTEXITCODE -ne 0) {
+            # The recipe some images need before a first start: share the
+            # instance (SQLOLEDB then connects through the named pipe and
+            # auto-starts it), then start explicitly. Bounded real calls
+            # only; a still-failing start keeps the full output in the log.
+            Write-Host "start via named pipe failed ($LASTEXITCODE): $startOut; retrying with an explicit share"
+            $shareOut = & $sqlLocalDbExe share $InstanceName '(localdb)\' $InstanceName 2>&1
+            Write-Host "share output (exit $LASTEXITCODE): $shareOut"
+            $startOut2 = & $sqlLocalDbExe start $InstanceName 2>&1
+            if ($LASTEXITCODE -ne 0) {
+                throw "LocalDB instance $InstanceName could not be started. First start: $startOut | share: $shareOut | second start: $startOut2"
+            }
+            Write-Host "started LocalDB instance $InstanceName after share: $startOut2"
+        }
         $instanceStarted = $true
     }
     if (-not (Wait-ForLocalDbInstance -Exe $sqlLocalDbExe -Name $InstanceName)) {
@@ -223,6 +242,8 @@ try {
             Write-Host "stopped LocalDB instance $InstanceName"
         }
         if ($instanceCreated) {
+            # A shared instance must be unshared before it can be deleted.
+            & $sqlLocalDbExe unshare $InstanceName 2>$null | Out-Null
             & $sqlLocalDbExe delete $InstanceName 2>$null | Out-Null
             Write-Host "deleted LocalDB instance $InstanceName"
         }
