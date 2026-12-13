@@ -36,19 +36,21 @@ promises.
 
 ## Install
 
-The package is not on npm yet: the unscoped `json-adapter` name belongs to an
-unrelated package. Until it is published, install it from GitHub (the install
-runs the build, so `dist/` exists afterwards):
+The package is not published to the npm registry, so
+`npm install @gracefullight/json-adapter` does not work. Install it from
+GitHub instead. The package's `prepare` script runs `npm run build` during
+install, so `dist/` exists afterwards:
 
 ``` bash
 npm install github:gracefullight/json-adapter
 ```
 
-Once it is published:
-
-``` bash
-npm install @gracefullight/json-adapter
-```
+Or, with no bundler and no npm, download the IIFE build
+[`json-adapter.js`](https://github.com/gracefullight/json-adapter/releases/latest/download/json-adapter.js)
+from the latest GitHub release and serve it from your own origin (see
+[Where requests go](#where-requests-go) for why it must be same-origin).
+The release also carries `json-adapter.mjs`, `json-adapter.cjs`, the type
+declarations (`json-adapter-types-<tag>.tar.gz`) and `SHA256SUMS`.
 
 ESM / bundlers:
 
@@ -484,6 +486,22 @@ run on pre-commit through hk (`hk.pkl`). The published package declares
 what this repository develops and tests on, not what the library requires. CI
 (`.github/workflows/ci.yml`) runs the hk checks, the type check, the test suite and the build
 on Node 26.
+
+### Releasing
+
+Releases are automated by [release-please](https://github.com/googleapis/release-please)
+(`.github/workflows/release.yml`, configured by `release-please-config.json`
+and `.release-please-manifest.json`). Use Conventional Commits on `main` —
+release-please keeps a release pull request open with the next version bump
+(`package.json`, `package-lock.json`, `CHANGELOG.md`); merging it cuts the
+release, and the workflow then builds the bundles and attaches them to the
+GitHub release. Nothing is published to npm. There is no manual version-bump
+pull request, tag or release step.
+
+A pull request opened with the default `GITHUB_TOKEN` does not start other
+workflows, so CI does not run on the release pull request by itself. To get
+checks on it, either close and reopen it as a person, or push an empty commit
+to its branch (`git commit --allow-empty -m "ci: trigger checks"`).
 
 ## License
 
