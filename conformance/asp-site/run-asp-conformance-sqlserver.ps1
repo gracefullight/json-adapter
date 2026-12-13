@@ -57,6 +57,11 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# SqlLocalDB.exe writes its diagnostics to stderr and exits non-zero on
+# failure; redirecting 2>&1 under Stop + $PSNativeCommandUseErrorActionPreference
+# turned every such exit into a terminating error whose message was lost,
+# so the create/start outputs never reached the log. Capture natively.
+$PSNativeCommandUseErrorActionPreference = $false
 
 function Get-RepoRoot {
     # conformance/asp-site/run-asp-conformance-sqlserver.ps1 -> repo root.
@@ -178,9 +183,9 @@ try {
     # engine the image lacks, so pin the major version the runner ships.
     $infoOut = & $sqlLocalDbExe info $InstanceName 2>&1
     if ($LASTEXITCODE -ne 0) {
-        Invoke-SqlLocalDb -Exe $sqlLocalDbExe -Arguments @('create', $InstanceName, '15.0') | Out-Null
+        $createOut = Invoke-SqlLocalDb -Exe $sqlLocalDbExe -Arguments @('create', $InstanceName, '15.0')
         $instanceCreated = $true
-        Write-Host "created LocalDB instance $InstanceName"
+        Write-Host "created LocalDB instance $InstanceName`: $createOut"
     }
     $infoOut = & $sqlLocalDbExe info $InstanceName 2>&1
     if ($LASTEXITCODE -ne 0) { throw "SqlLocalDB instance $InstanceName is not usable: $infoOut" }
