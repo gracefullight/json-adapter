@@ -256,14 +256,16 @@ jobs:
   # SQLite ODBC driver cannot exercise (it accepts CommandTimeout but
   # does not enforce it).
   #
-  # No download and no install step: the windows-2022 image's Visual
-  # Studio 2022 provides the LocalDB Runtime component
-  # (Microsoft.VisualStudio.Component.SQL.LocalDB.Runtime 17.14.36510.44,
-  # SqlLocalDB.exe under Microsoft SQL Server\150\Tools\Binn; localdb
-  # version 15.0.4382.1) together with IIS Express, Node.js and SQLOLEDB;
-  # run-asp-conformance-sqlserver.ps1 starts the image's pre-created
-  # MSSQLLocalDB instance and stops it afterwards. Any of the 147 cases
-  # (or the timeout probe) failing fails this job.
+  # The windows-2022 image's Visual Studio 2022 provides IIS Express,
+  # Node.js, SQLOLEDB and a SqlLocalDB.exe (Microsoft SQL
+  # Server\150\Tools\Binn, 15.0.4382.1) — but that copy ships without
+  # its engine binaries (no sqlservr.exe, no LocalDB registry keys;
+  # verified by the wrapper's inventory dump), so
+  # run-asp-conformance-sqlserver.ps1 installs the engine from a pinned,
+  # SHA-256-verified source when absent: the SQL Server 2022 Express
+  # bootstrapper 16.2607.0.1 (silent per-user LocalDB install). It then
+  # starts MSSQLLocalDB, runs the suite, and stops the instance. Any of
+  # the 147 cases (or the timeout probe) failing fails this job.
   asp-sqlserver-conformance:
     runs-on: windows-2022
     steps:

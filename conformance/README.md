@@ -351,10 +351,14 @@ point: it creates/starts the LocalDB instance, runs the same script in
 only in the deployed config, never in the shared manifest) whose slow
 recursive-CTE statement must be stopped by its 1-second `timeout` and
 answer `504 timeout` (contract B.3.1) — the real time-limit check the
-SQLite driver cannot exercise (see below). On a developer machine it
-needs SQL Server LocalDB (Express) installed; in CI the windows-2022
-image provides it through the Visual Studio 2022 LocalDB Runtime
-component, so the job downloads and installs nothing.
+SQLite driver cannot exercise (see below). The windows-2022 image's
+Visual Studio 2022 LocalDB Runtime ships `SqlLocalDB.exe` without its
+engine binaries (verified: no `sqlservr.exe`, no LocalDB registry
+keys), so when no engine is present the wrapper installs one from a
+pinned, SHA-256-verified source — the SQL Server 2022 Express
+bootstrapper 16.2607.0.1, a silent per-user LocalDB installation. On a
+developer machine with LocalDB (Express) already installed that step
+is skipped.
 
 ### Running the SQL Server suite in CI
 
@@ -368,8 +372,11 @@ dialect, both connections point at `(localdb)\MSSQLLocalDB` databases
 instance is the one the runner image pre-creates, started and stopped
 by the wrapper), and the reset page executes
 `conformance/test/conformance-schema-sqlserver.sql` on both. The job
-then asserts the real time limit above. Nothing is downloaded: the
-runner image provides LocalDB, SQLOLEDB, IIS Express and Node.js.
+then asserts the real time limit above. The runner image provides
+IIS Express, Node.js, SQLOLEDB and a `SqlLocalDB.exe` without its
+engine, so the wrapper installs the pinned SQL Server 2022 Express
+engine (SHA-256-verified bootstrapper, silent per-user LocalDB
+installation) before the suite runs.
 
 The first run of the old manual procedure (2025 / 2026-12-12) found and
 fixed the adapter bugs recorded in `CHANGELOG.md` under "3.2.0"; the

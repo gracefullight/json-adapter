@@ -13,15 +13,23 @@
   conformance/test/conformance-schema-sqlserver.sql, and both connections
   point at SQL Server LocalDB through SQLOLEDB.
 
-  SQL Server comes from the runner image, not a download: the GitHub
-  windows-2022 image's Visual Studio 2022 install carries the LocalDB
-  Runtime component (Microsoft.VisualStudio.Component.SQL.LocalDB.Runtime,
-  SqlLocalDB.exe under the versioned SQL Server folder), so this script
-  installs nothing — it creates and starts a LocalDB instance
-  (ja-conf), lets SQLOLEDB auto-create the ja_conf_main / ja_conf_other
-  databases on first connect, and stops the instance afterwards.
-  Instance startup is awaited with a bounded poll of real SqlLocalDB.exe
-  calls; no waiting command is used anywhere.
+  SQL Server comes from the runner image where it can: the GitHub
+  windows-2022 image's Visual Studio 2022 carries the LocalDB Runtime
+  component's SqlLocalDB.exe (Microsoft SQL Server\150\Tools\Binn,
+  15.0.4382.1) — but, verified by the inventory dump below, that copy
+  ships WITHOUT its engine binaries (no sqlservr.exe beside it, no
+  LocalDB registry keys), so its start spawns nothing and connections
+  are refused. When no engine is present this script therefore installs
+  one from a pinned, checksummed source: the SQL Server 2022 Express
+  bootstrapper (SQL2022-SSEI-Expr.exe 16.2607.0.1, SHA-256 pinned in
+  Invoke-ExpressInstall), a silent per-user LocalDB installation that
+  needs no administrator rights. With an engine present the install is
+  skipped. The script then creates/starts the MSSQLLocalDB instance,
+  probes a real SQLOLEDB connection, lets SQLOLEDB auto-create the
+  ja_conf_main / ja_conf_other databases on first connect, and stops
+  the instance afterwards. Instance startup is awaited with bounded
+  polls of real SqlLocalDB.exe and connection calls; no waiting
+  command is used anywhere.
 
   After the suite passes, one extra probe exercises a real time limit
   (contract B.3.1): a slow statement against a query configured with
@@ -206,6 +214,91 @@ function Write-LocalDbDiagnostics {
     }
 }
 
+function Test-EnginePresent {
+    # True only when a LocalDB engine binary (sqlservr.exe) exists beside
+    # ANY SqlLocalDB.exe copy under the SQL Server roots. The runner
+    # image ships SqlLocalDB.exe alone (Tools\Binn, 2 files, no registry
+    # keys): its start spawns nothing and every connection is refused,
+    # which runs 2-11 proved. Presence of sqlservr.exe is the install
+    # signal; where it is missing the pinned Express install below runs.
+    $roots = @(
+        (Join-Path $env:ProgramFiles 'Microsoft SQL Server'),
+        (Join-Path ${env:ProgramFiles(x86)} 'Microsoft SQL Server')
+    )
+    foreach ($root in $roots) {
+        if (-not (Test-Path $root)) { continue }
+        $engine = Get-ChildItem $root -Recurse -Filter 'sqlservr.exe' -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -match 'LocalDB' } |
+            Select-Object -First 1 -ExpandProperty FullName
+        if ($engine) { return $true }
+    }
+    return $false
+}
+
+function Invoke-ExpressInstall {
+    param([string]$WorkDir)
+    # The pinned, checksummed SQL Server 2022 Express bootstrapper
+    # (SQL2022-SSEI-Expr.exe 16.2607.0.1, Microsoft Download Center id
+    # 108838, SHA-256 below, verified before it runs): download media,
+    # then a silent per-user LocalDB-only install. This is the fallback
+    # for runners whose image carries SqlLocalDB.exe without an engine;
+    # the install is per-user (no administrator rights), registers the
+    # engine keys, and needs no reboot.
+    $bootUrl = 'https://download.microsoft.com/download/29654887-7cde-4397-bba3-d7f087970845/SQL2022-SSEI-Expr.exe'
+    $bootSha = 'E2B8E8AAD30D8B1A1922C6C0976C806F0A2E08D04B2DE100A9D70B9F94750BB1'
+    $downloadDir = Join-Path $WorkDir 'downloads'
+    $mediaDir = Join-Path $downloadDir 'SQLEXPR'
+    New-Item -ItemType Directory -Force $downloadDir, $mediaDir | Out-Null
+    $bootExe = Join-Path $downloadDir 'SQL2022-SSEI-Expr.exe'
+    if ((Test-Path $bootExe) -and ((Get-FileHash $bootExe -Algorithm SHA256).Hash -eq $bootSha)) {
+        Write-Host "reusing verified SQL2022-SSEI-Expr.exe"
+    } else {
+        & curl.exe -L --fail --silent --show-error -o $bootExe $bootUrl
+        if ($LASTEXITCODE -ne 0) { throw "bootstrapper download failed: $bootUrl" }
+        $actual = (Get-FileHash $bootExe -Algorithm SHA256).Hash
+        if ($actual -ne $bootSha) {
+            throw "SHA-256 mismatch for $bootUrl : expected $bootSha, got $actual (refusing to run it)"
+        }
+        Write-Host "downloaded and verified SQL2022-SSEI-Expr.exe sha256=$actual"
+    }
+
+    $setupLog = Join-Path $downloadDir 'express-download-media.log'
+    $mediaSetup = Join-Path $mediaDir 'setup.exe'
+    if (-not (Test-Path $mediaSetup)) {
+        Write-Host "downloading Express media (bootstrapper /ACTION=Download)..."
+        & $bootExe /quiet /ACTION=Download "/MEDIAPATH=$mediaDir" /MEDIATYPE=Core /Language=EN
+        Write-Host "media download exit: $LASTEXITCODE"
+        if (-not (Test-Path $mediaSetup)) {
+            throw "Express media download produced no setup.exe under $mediaDir; see $setupLog"
+        }
+    }
+    $setupExe = Get-ChildItem $mediaDir -Recurse -Filter 'setup.exe' -ErrorAction SilentlyContinue |
+        Select-Object -First 1 -ExpandProperty FullName
+    if (-not $setupExe) { throw "setup.exe not found under $mediaDir after media download" }
+    $setupSha = (Get-FileHash $setupExe -Algorithm SHA256).Hash
+    Write-Host "media setup.exe: $setupExe sha256=$setupSha"
+
+    $installLogDir = Join-Path $downloadDir 'install-logs'
+    New-Item -ItemType Directory -Force $installLogDir | Out-Null
+    $installArgs = @(
+        '/Q', '/ACTION=Install', '/FEATURES=SQLEngine', '/INSTANCENAME=MSSQLLocalDB',
+        '/SQLSVCACCOUNT="NT AUTHORITY\NETWORK SERVICE"', '/SQLSYSADMINACCOUNTS="BUILTIN\Administrators"',
+        '/TCPENABLED=0', "/LOGPATH=`"$installLogDir`"", '/SUPPRESSREBOOT'
+    )
+    Write-Host "installing SQL Server Express LocalDB (silent): $setupExe $($installArgs -join ' ')"
+    $installOutFile = Join-Path $downloadDir 'express-install.out.txt'
+    $installErrFile = Join-Path $downloadDir 'express-install.err.txt'
+    $installProc = Start-Process -FilePath $setupExe -ArgumentList ($installArgs -join ' ') `
+        -RedirectStandardOutput $installOutFile -RedirectStandardError $installErrFile `
+        -NoNewWindow -PassThru -Wait
+    Write-Host "express install exit: $($installProc.ExitCode)"
+    if ($installProc.ExitCode -ne 0) {
+        throw "Express install failed (exit $($installProc.ExitCode)); logs under $installLogDir"
+    }
+    Write-Host "Express installed:"
+    Get-ChildItem $installLogDir -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  install log: $($_.FullName) ($($_.Length) bytes)" }
+}
+
 function Write-LocalDbInventory {
     # What this runner actually has: every SqlLocalDB.exe copy with its
     # file version, the LocalDB registry keys, and whether the instance
@@ -300,6 +393,19 @@ try {
     Write-Host "SqlLocalDB instances (exit $($instancesRes.ExitCode)):`n$($instancesRes.Output)"
     Write-Host "whoami: $((& whoami 2>&1 | Out-String).Trim()) USERPROFILE=$env:USERPROFILE"
     Write-LocalDbInventory
+
+    # The image's SqlLocalDB.exe ships without its engine (runs 2-11:
+    # Tools-only copy, no sqlservr.exe, no registry keys, connections
+    # refused). Install the pinned Express engine when it is absent;
+    # with an engine present this is skipped entirely.
+    if (-not (Test-EnginePresent)) {
+        Write-Host "no LocalDB engine binaries found; installing pinned SQL Server 2022 Express (LocalDB)"
+        Invoke-ExpressInstall -WorkDir $WorkDir
+        if (-not (Test-EnginePresent)) {
+            throw "Express install completed but no sqlservr.exe appeared beside any SqlLocalDB.exe; see the install logs under $WorkDir\downloads"
+        }
+        Write-Host "LocalDB engine now present"
+    }
 
     # Probe first, before any explicit start: connecting to an
     # auto-create instance (MSSQLLocalDB) creates and starts it, and the
