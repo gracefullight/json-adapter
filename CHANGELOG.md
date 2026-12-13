@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.7.0](https://github.com/gracefullight/json-adapter/compare/v3.6.0...v3.7.0) (2026-12-13)
+
+
+### Bug Fixes
+
+* **asp:** keep ORDER BY when paging on SQL Server ([#66](https://github.com/gracefullight/json-adapter/issues/66)) ([c622223](https://github.com/gracefullight/json-adapter/commit/c62222358ebcc2b772589918a5f4c689d40d3dd3))
+
 ## [3.6.0](https://github.com/gracefullight/json-adapter/compare/v3.5.0...v3.6.0) (2026-12-13)
 
 
