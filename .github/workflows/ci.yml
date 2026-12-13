@@ -174,7 +174,7 @@ jobs:
                   return fh.read().replace('\r\n', '\n')
 
 
-          # v3 problem codes and their HTTP status must match the published contract.
+          # Problem codes and their HTTP status must match the published contract.
           contract = read_text('docs/backend-contract.md')
           status_for = {}
           for status, code in re.findall(r'^\|\s*(\d{3})\s*\|\s*`([a-z_]+)`\s*\|', contract, re.M):
@@ -201,7 +201,7 @@ jobs:
           if bad:
               print('\n'.join(bad))
               sys.exit(1)
-          print('ASP checks passed: UTF-8 without BOM, includes resolve, VBScript blocks balance, v3 problem codes match the contract')
+          print('ASP checks passed: UTF-8 without BOM, includes resolve, VBScript blocks balance, problem codes match the contract')
           PY
 
   java:

@@ -326,7 +326,7 @@ run-time behaviour.
 
 ## Migrating from the old API
 
-The old client API was removed in the next release. Pages that still call
+The old client API was removed in 3.4.0. Pages that still call
 `db.get`/`db.post`/`db.put`/`db.delete`, `db.filter`, `db.promise`,
 `db.file.upload`, `db.fill`, `db.format.innerJoin`, `db.debug` or `db.log`
 must move to `db.query`/`db.mutate`/`db.upload` before upgrading, or stay

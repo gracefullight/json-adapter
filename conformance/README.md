@@ -112,12 +112,12 @@ adapter's own config from it, reseeds the database before every case, and
 runs every case against the adapter in process — inside the existing php,
 dotnet and java CI jobs, with no workflow changes:
 
-- PHP: `src/adapters/php/tests/V3ConformanceTest.php` (SQLite, `ja_handle_query_v3` /
-  `ja_handle_query` dispatched exactly as `json_adapter.php` does,
+- PHP: `src/adapters/php/tests/ConformanceTest.php` (SQLite, `ja_handle_query`
+  dispatched exactly as `json_adapter.php` does,
   including version selection).
-- .NET: `src/adapters/cs/JsonAdapter.Tests/V3ConformanceTests.cs` (SQLite through the
+- .NET: `src/adapters/cs/JsonAdapter.Tests/ConformanceTests.cs` (SQLite through the
   test host, config built from the fixture).
-- JSP: `src/adapters/jsp/src/test/java/com/jsonadapter/V3ConformanceTest.java` (H2).
+- JSP: `src/adapters/jsp/src/test/java/com/jsonadapter/ConformanceTest.java` (H2).
 
 Failures report the case file name. The per-adapter hand-written tests stay;
 this suite complements them by pinning the adapters to each other.
