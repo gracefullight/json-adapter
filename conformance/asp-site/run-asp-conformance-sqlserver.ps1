@@ -144,7 +144,7 @@ function Invoke-SqlLocalDb {
 }
 
 function Wait-ForLocalDbInstance {
-    param([string]$Exe, [string]$Name, [int]$Attempts = 90)
+    param([string]$Exe, [string]$Name, [int]$Attempts = 30)
     # Bounded poll of real SqlLocalDB.exe info calls (each call has the
     # process's own bounded runtime); never a waiting command.
     for ($i = 1; $i -le $Attempts; $i++) {
@@ -155,7 +155,7 @@ function Wait-ForLocalDbInstance {
 }
 
 function Test-LocalDbConnection {
-    param([string]$InstanceName, [int]$Attempts = 15)
+    param([string]$InstanceName, [int]$Attempts = 6)
     # Bounded retry of real SQLOLEDB connections (each with its own
     # connect timeout), never a waiting command. A successful connect
     # also auto-creates the instance (MSSQLLocalDB) and the ja_conf_main
@@ -179,7 +179,7 @@ function Test-LocalDbConnection {
 }
 
 function Write-LocalDbDiagnostics {
-   param([string]$Since)
+    param([string]$Since)
     # Recent SQL Server / LocalDB event-log entries: the only place a
     # LocalDB engine that starts and dies explains itself (startup errors,
     # service failures). Read-only and bounded.
@@ -203,6 +203,37 @@ function Write-LocalDbDiagnostics {
         }
     } catch {
         Write-Host "LocalDB diagnostics: error.log unreadable ($($_.Exception.Message))"
+    }
+}
+
+function Write-LocalDbInventory {
+    # What this runner actually has: every SqlLocalDB.exe copy with its
+    # file version, the LocalDB registry keys, and whether the instance
+    # folder exists. A SqlLocalDB.exe without its engine binaries (the
+    # Tools-only layout) starts nothing, and this dump says so in one run.
+    $copies = Get-ChildItem (Join-Path $env:ProgramFiles 'Microsoft SQL Server') -Recurse -Filter 'SqlLocalDB.exe' -ErrorAction SilentlyContinue
+    foreach ($copy in $copies) {
+        $ver = $copy.VersionInfo.FileVersion
+        Write-Host "SqlLocalDB.exe copy: $($copy.FullName) version=$ver"
+        $siblings = (Get-ChildItem $copy.DirectoryName -ErrorAction SilentlyContinue | Measure-Object).Count
+        $engine = Join-Path $copy.DirectoryName 'sqlservr.exe'
+        Write-Host "  files in dir: $siblings; sqlservr.exe alongside: $(Test-Path $engine)"
+    }
+    foreach ($keyPath in @(
+        'HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server\Local DB\v15.0',
+        'HKCU:\Software\Microsoft\Microsoft SQL Server\Local DB\v15.0\Instances\MSSQLLocalDB'
+    )) {
+        if (Test-Path $keyPath) {
+            Write-Host "registry key exists: $keyPath"
+            Get-ItemProperty $keyPath -ErrorAction SilentlyContinue | Out-String | Write-Host
+        } else {
+            Write-Host "registry key missing: $keyPath"
+        }
+    }
+    $instanceDir = Join-Path $env:LOCALAPPDATA 'Microsoft\Microsoft SQL Server Local DB\Instances\MSSQLLocalDB'
+    Write-Host "instance dir $instanceDir exists: $(Test-Path $instanceDir)"
+    if (Test-Path $instanceDir) {
+        Get-ChildItem $instanceDir -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  instance file: $($_.Name) ($($_.Length) bytes)" }
     }
 }
 
@@ -268,6 +299,7 @@ try {
     $instancesRes = Invoke-SqlLocalDb -Exe $sqlLocalDbExe -Arguments @('info') -AllowFailure
     Write-Host "SqlLocalDB instances (exit $($instancesRes.ExitCode)):`n$($instancesRes.Output)"
     Write-Host "whoami: $((& whoami 2>&1 | Out-String).Trim()) USERPROFILE=$env:USERPROFILE"
+    Write-LocalDbInventory
 
     # Probe first, before any explicit start: connecting to an
     # auto-create instance (MSSQLLocalDB) creates and starts it, and the
