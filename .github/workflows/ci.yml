@@ -51,6 +51,45 @@ jobs:
       - name: Run xUnit
         run: dotnet test src/adapters/cs
 
+  # .NET conformance on a real SQL Server (the SQL Server counterpart of
+  # the dotnet job's SQLite run): the same 148 cases through SqlClient
+  # with the offset_fetch paging dialect and the SQL Server schema
+  # variant, including case 148 (a paged read keeps the query's own
+  # ORDER BY — SQL Server rejects ORDER BY inside a derived table,
+  # error 1033). The engine runs as a service container
+  # (mcr.microsoft.com/mssql/server, digest-pinned) instead of an
+  # installed instance; the only settings are the ones the image itself
+  # requires to start (licence acceptance and the sa password, a
+  # throwaway value below, not a repository secret). The harness reads
+  # JA_CONFORMANCE_SQLSERVER / JA_CONFORMANCE_SA_PASSWORD from the
+  # environment (test code only); nothing else changes.
+  dotnet-sqlserver-conformance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      sqlserver:
+        image: mcr.microsoft.com/mssql/server@sha256:aa8b3d8c1fcfbc2613c30c9f47df4cdb83cca7d1af3793809be23d9268dc8aff # 2022-latest
+        env:
+          ACCEPT_EULA: "Y"
+          MSSQL_SA_PASSWORD: "JsonAdapterCI1!"
+        ports:
+          - 1433:1433
+        options: >-
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P JsonAdapterCI1! -C -Q 'SELECT 1' -b"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      JA_CONFORMANCE_SQLSERVER: 127.0.0.1,1433
+      JA_CONFORMANCE_SA_PASSWORD: "JsonAdapterCI1!"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: 10.0.x
+      - name: Run the .NET conformance suite on SQL Server
+        run: dotnet test src/adapters/cs/JsonAdapter.Tests/JsonAdapter.Tests.csproj --filter "FullyQualifiedName~ConformanceTests"
+
   openapi:
     runs-on: ubuntu-latest
     steps:
