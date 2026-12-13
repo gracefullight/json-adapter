@@ -1,0 +1,24 @@
+{
+  "name": "141-max-rows-at-cap",
+  "description": "An unpaged read with exactly max_rows rows succeeds (contract B.6): listActiveUsers carries no cap of its own, so the adapter-wide paging cap (3 in the fixture) applies, and the 3 active users are exactly at it.",
+  "state": "seed",
+  "request": {
+    "method": "GET",
+    "query": { "name": "listActiveUsers", "params": {} }
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff"
+    },
+    "body": {
+      "data": [
+        { "id": 1, "name": "alice", "age": 30, "status": "active" },
+        { "id": 2, "name": "bob", "age": 40, "status": "active" },
+        { "id": 4, "name": "dave", "age": 50, "status": "active" }
+      ]
+    }
+  }
+}

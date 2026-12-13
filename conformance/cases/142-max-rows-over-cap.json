@@ -1,0 +1,53 @@
+{
+  "name": "142-max-rows-over-cap",
+  "description": "An unpaged read over the adapter-wide cap answers 400 too_many_rows (contract B.6/B.7): listActiveUsers carries no cap of its own, so the fixture's adapter-wide paging cap of 3 applies, and a 4th active user (eve, inserted by the repeat step) puts it over. The detail names the cap only when debug is on, and the fixture runs with debug off.",
+  "state": "seed",
+  "request": {
+    "method": "GET",
+    "query": { "name": "listActiveUsers", "params": {} }
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff"
+    },
+    "body": {
+      "data": [
+        { "id": 1, "name": "alice", "age": 30, "status": "active" },
+        { "id": 2, "name": "bob", "age": 40, "status": "active" },
+        { "id": 4, "name": "dave", "age": 50, "status": "active" }
+      ]
+    }
+  },
+  "repeat": {
+    "method": "POST",
+    "body": {
+      "name": "insertUser",
+      "params": { "name": "eve", "age": 22, "status": "active" }
+    }
+  },
+  "expect_repeat": {
+    "status": 200,
+    "body": { "$matcher": "anyOf", "of": [{ "affected": 1, "insertId": 5 }] }
+  },
+  "after": {
+    "method": "GET",
+    "query": { "name": "listActiveUsers", "params": {} }
+  },
+  "expect_after": {
+    "status": 400,
+    "headers": {
+      "content-type": "application/problem+json; charset=utf-8",
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff"
+    },
+    "body": {
+      "type": "about:blank",
+      "title": "Too many rows",
+      "status": 400,
+      "code": "too_many_rows"
+    }
+  }
+}

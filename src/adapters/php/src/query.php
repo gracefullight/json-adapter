@@ -221,7 +221,29 @@ function ja_run_read(array $config, string $name, callable $parse, string $metho
     if ($paging === null) {
         $statement = ja_prepare($pdo, $sql, $timeout);
         ja_execute($statement, $bindings, $timeout);
-        $data = $statement->fetchAll(PDO::FETCH_ASSOC);
+        $maxRows = ja_effective_max_rows($config, $queryDef);
+        if ($maxRows === null) {
+            $data = $statement->fetchAll(PDO::FETCH_ASSOC);
+        } else {
+            // The unpaged row cap (contract B.6): read one row at a time and
+            // stop at the (cap + 1)-th; the SQL is never rewritten. Exactly
+            // cap rows succeeds.
+            $data = [];
+            while (count($data) <= $maxRows) {
+                $row = $statement->fetch(PDO::FETCH_ASSOC);
+                if ($row === false) {
+                    break;
+                }
+                if (count($data) === $maxRows) {
+                    $statement->closeCursor();
+                    if ($pdo->inTransaction()) {
+                        $pdo->commit();
+                    }
+                    throw new JaProblem('Too many rows', 400, 'too_many_rows', "read returned more than $maxRows rows (max_rows); page the read instead");
+                }
+                $data[] = $row;
+            }
+        }
         // pgsql SET LOCAL opened a transaction to take effect (B.3.1); end
         // it here so the connection is never left in a transaction.
         if ($pdo->inTransaction()) {
@@ -1887,6 +1909,36 @@ function ja_timeout_value(mixed $value): ?int
     if (is_string($value) && preg_match('/^\d+$/', $value) === 1) {
         $seconds = (int) $value;
         return $seconds > 0 ? $seconds : null;
+    }
+    return null;
+}
+
+/**
+ * The effective unpaged-read row cap for one query (contract B.3/B.6): the
+ * query's own `max_rows` when it is a positive whole number, else the
+ * adapter-wide `paging.max_rows` default under the same rule, else null
+ * (no cap, exactly as before). An invalid configured value is treated as
+ * unset at request time; the configuration check reports it.
+ */
+function ja_effective_max_rows(array $config, array $queryDef): ?int
+{
+    $own = ja_max_rows_value($queryDef['max_rows'] ?? null);
+    if ($own !== null) {
+        return $own;
+    }
+    $paging = is_array($config['paging'] ?? null) ? $config['paging'] : [];
+    return ja_max_rows_value($paging['max_rows'] ?? null);
+}
+
+/** A configured row cap as a positive whole number, or null when unset/invalid. */
+function ja_max_rows_value(mixed $value): ?int
+{
+    if (is_int($value)) {
+        return $value > 0 ? $value : null;
+    }
+    if (is_string($value) && preg_match('/^\d+$/', $value) === 1) {
+        $rows = (int) $value;
+        return $rows > 0 ? $rows : null;
     }
     return null;
 }

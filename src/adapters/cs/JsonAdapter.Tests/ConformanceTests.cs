@@ -371,6 +371,10 @@ public sealed class ConformanceTests
         config["JsonAdapter:Debug"] = "false";
         config["JsonAdapter:Paging:DefaultSize"] = paging["default_size"]!.ToString();
         config["JsonAdapter:Paging:MaxSize"] = paging["max_size"]!.ToString();
+        if (paging["max_rows"] is not null)
+        {
+            config["JsonAdapter:Paging:MaxRows"] = paging["max_rows"]!.ToString();
+        }
         config["JsonAdapter:Filters:MaxInValues"] = filters["max_in_values"]!.ToString();
 
         var connections = Fixture["connections"]!.AsObject();
@@ -420,6 +424,10 @@ public sealed class ConformanceTests
                 if (q["timeout"] is not null)
                 {
                     config[$"{prefix}:Timeout"] = q["timeout"]!.ToString();
+                }
+                if (q["max_rows"] is not null)
+                {
+                    config[$"{prefix}:MaxRows"] = q["max_rows"]!.ToString();
                 }
             }
         }

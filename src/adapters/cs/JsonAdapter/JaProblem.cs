@@ -26,6 +26,7 @@ public static class JaProblem
         ["idempotency_in_progress"] = "Idempotency in progress",
         ["upload_unclaimed"] = "Upload not claimable",
         ["timeout"] = "Query timeout",
+        ["too_many_rows"] = "Too many rows",
         ["too_large"] = "Upload too large",
         ["unsupported_type"] = "Unsupported type",
         ["server_error"] = "Server error",

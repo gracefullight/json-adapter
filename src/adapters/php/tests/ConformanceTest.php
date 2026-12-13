@@ -248,6 +248,7 @@ final class ConformanceTest extends TestCase
             'paging' => [
                 'default_size' => $this->fixture['paging']['default_size'],
                 'max_size' => $this->fixture['paging']['max_size'],
+                'max_rows' => $this->fixture['paging']['max_rows'] ?? null,
             ],
             'filters' => ['max_in_values' => $this->fixture['filters']['max_in_values']],
             'hosts' => $hosts,

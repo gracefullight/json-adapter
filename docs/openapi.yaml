@@ -216,7 +216,11 @@ paths:
         page < 1, non-integer page/size, or size < 1 is 400 bad_request; size above
         the configured maximum is clamped to the maximum; page above 10000 is
         clamped to 10000; missing size uses the configured default; size without
-        page is ignored. The optional total field ("true" default or "false";
+        page is ignored. An unpaged read may instead be capped by the
+        configured max_rows (the adapter-wide paging default, or the query's
+        own max_rows): over the cap answers 400 too_many_rows (title
+        "Too many rows"); paged and keyset reads are never capped this way.
+        The optional total field ("true" default or "false";
         any other value with page present is 400 bad_request; ignored without
         page like size) controls the COUNT: false runs no COUNT, fetches
         size+1 rows and returns page.hasMore with no page.total. With a total
@@ -330,7 +334,28 @@ paths:
                   - $ref: "#/components/schemas/PagedReadSuccess"
                   - $ref: "#/components/schemas/KeysetPagedReadSuccess"
         "400":
-          $ref: "#/components/responses/BadRequest"
+          description: |
+            Bad request (400 bad_request), or — for an unpaged read over the
+            configured max_rows cap — 400 too_many_rows (title
+            "Too many rows"; docs/backend-contract.md B.6). The
+            problem body's `code` decides.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+              examples:
+                badRequest:
+                  value:
+                    type: about:blank
+                    title: Bad request
+                    status: 400
+                    code: bad_request
+                tooManyRows:
+                  value:
+                    type: about:blank
+                    title: Too many rows
+                    status: 400
+                    code: too_many_rows
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
@@ -356,7 +381,9 @@ paths:
 
         A {read: {...}} body instead runs one read (docs/backend-contract.md
         B.2.5) with the same fields, validation, authorization, response and
-        errors as the GET read, but with real JSON types. A {reads: [entry,
+        errors as the GET read, but with real JSON types — including the
+        max_rows cap on an unpaged read (400 too_many_rows over the cap; in a
+        {reads: [...]} body only that entry fails). A {reads: [entry,
         ...]} body runs 1 to 20 independent reads (B.2.6): each entry is
         authorized, validated and run on its own in order, with no transaction
         across entries, and the response is 200 {results: [{status, body},
@@ -731,6 +758,24 @@ components:
                 status: 409
                 code: batch_failed
                 step: 1
+    TooManyRows:
+      description: |
+        Too many rows (400). An unpaged read (no page, no after) yielded
+        more rows than the configured max_rows cap (docs/backend-contract.md
+        B.3/B.6): the adapter-wide paging default, overridable per query.
+        In a batch read only that entry fails with this problem. Paged and
+        keyset reads are never capped this way.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+          examples:
+            tooManyRows:
+              value:
+                type: about:blank
+                title: Too many rows
+                status: 400
+                code: too_many_rows
     TooLarge:
       description: Upload too large (413).
       content:
@@ -821,6 +866,7 @@ components:
             - idempotency_in_progress
             - upload_unclaimed
             - timeout
+            - too_many_rows
             - too_large
             - unsupported_type
             - server_error

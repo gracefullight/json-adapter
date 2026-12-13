@@ -1,7 +1,7 @@
 # Shared conformance suite
 
 One language-neutral fixture and one JSON file per case describe the whole
-contract (docs/backend-contract.md Part B). The suite holds 140 cases. Every adapter — PHP,
+contract (docs/backend-contract.md Part B). The suite holds 147 cases. Every adapter — PHP,
 .NET, JSP today, Classic ASP on IIS Express — runs the same
 cases, so behaviour drift between adapters is caught by the suite rather
 than noticed by a person.
@@ -10,7 +10,7 @@ than noticed by a person.
 
 - `manifest.json` — the shared query manifest (contract B.3.2): the
   query definitions (kind, connection, sql, params, server_params,
-  array_params, filters, keyset, timeout, plus the generator-only
+  array_params, filters, keyset, timeout, max_rows, plus the generator-only
   `param_types`/`row` type hints on a few queries), the one file every
   adapter loads. `fixture.json` names it under `manifest`; the three
   in-process harnesses and `generate-asp-config.mjs` (in its
@@ -366,7 +366,11 @@ keyset cases (115–130) run the same way — they are the IIS coverage for
 the ASP keyset change (the `after`-presence dispatch, the hand-rolled
 base64url cursor codec, the portable condition bound through the
 extra-values channel, and JaKeysetProblems in the configuration check).
-The request-id and time-limit cases (131–137) run the same way; a real
+The unpaged-read row-cap cases (141–147) run the same way — they are the
+IIS coverage for the ASP `max_rows` change (the Exists-guarded
+`JaEffectiveMaxRows` reader, the capped recordset reader that abandons
+the extra row and always Closes it, and `JaMaxRowsValue` in the
+configuration check). The request-id and time-limit cases (131–137) run the same way; a real
 time limit cannot be exercised through the ch-werner SQLite ODBC driver
 (it accepts `CommandTimeout` but does not enforce it — verified by hand
 with a 13-second recursive-CTE statement under a 1-second limit), so the

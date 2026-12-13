@@ -21,7 +21,8 @@
       "connection": "main",
       "sql": "SELECT id, name, age, status FROM users WHERE {filters} ORDER BY id",
       "params": [],
-      "filters": ["id", "name", "age", "status"]
+      "filters": ["id", "name", "age", "status"],
+      "max_rows": 10
     },
     "countByStatus": {
       "kind": "read",
@@ -130,7 +131,30 @@
       "kind": "read",
       "connection": "main",
       "sql": "SELECT id, name FROM users ORDER BY id",
+      "params": [],
+      "max_rows": 10
+    },
+    "listActiveUsers": {
+      "kind": "read",
+      "connection": "main",
+      "sql": "SELECT id, name, age, status FROM users WHERE status = 'active' ORDER BY id",
       "params": []
+    },
+    "cappedList": {
+      "kind": "read",
+      "connection": "main",
+      "sql": "SELECT id, name, age, status FROM users WHERE {filters} ORDER BY id",
+      "params": [],
+      "filters": ["id", "name", "age", "status"],
+      "max_rows": 2
+    },
+    "cappedListWide": {
+      "kind": "read",
+      "connection": "main",
+      "sql": "SELECT id, name, age, status FROM users WHERE {filters} ORDER BY id",
+      "params": [],
+      "filters": ["id", "name", "age", "status"],
+      "max_rows": 10
     },
     "listUploads": {
       "kind": "read",

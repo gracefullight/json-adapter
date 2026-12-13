@@ -1,0 +1,27 @@
+{
+  "name": "146-max-rows-query-lower-override",
+  "description": "A per-query max_rows lower than the adapter-wide default wins (contract B.3/B.6): cappedList caps at 2, so the 3 active users are one over its cap even though the adapter default is 3.",
+  "state": "seed",
+  "request": {
+    "method": "GET",
+    "query": {
+      "name": "cappedList",
+      "params": {},
+      "filter": [{ "column": "status", "op": "eq", "value": "active" }]
+    }
+  },
+  "expect": {
+    "status": 400,
+    "headers": {
+      "content-type": "application/problem+json; charset=utf-8",
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff"
+    },
+    "body": {
+      "type": "about:blank",
+      "title": "Too many rows",
+      "status": 400,
+      "code": "too_many_rows"
+    }
+  }
+}

@@ -72,7 +72,9 @@ validates this adapter's real responses against it.
   conditions, or with `1 = 1` when there are none. Filters sent to a query
   without the marker are refused.
 - `paging` — `default_size` and `max_size` for reads. The client sends
-  `page`/`size` (see "Paging" below); both values are capped.
+  `page`/`size` (see "Paging" below); both values are capped. The optional
+  `max_rows` caps the rows of an unpaged read (see "Paging" below); unset
+  means no cap.
 - `uploads.folders` — the client folder name mapped to a server directory
   and an optional public URL.
 - `uploads.types` — allowed extensions, MIME types, `max_size` and image
@@ -292,7 +294,8 @@ Errors are RFC 9457 problem details: `Content-Type:
 application/problem+json; charset=utf-8` with `{type: "about:blank", title,
 status, code}`, plus `detail` only when `debug` is on. The codes are
 `bad_request` (400), `unauthenticated` (401), `forbidden` (403),
-`unknown_query` (404), `wrong_method` (405), `too_large` (413),
+`unknown_query` (404), `wrong_method` (405), `too_many_rows` (400),
+`too_large` (413),
 `unsupported_type` (415) and `server_error` (500). Every response keeps
 `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`.
 
@@ -325,6 +328,16 @@ SQL and adds the portable row-value condition
 `NOT NULL` and together identify a row uniquely (end with a unique key);
 a keyset column missing from, or `NULL` in, a result row is
 `500 server_error`.
+
+An unpaged read can be capped with `paging.max_rows` (an adapter-wide
+default) or a query's own `max_rows`, which overrides it — both positive
+whole numbers, unset means no cap. The cap applies only to the plain
+`{data}` shape (GET reads, body reads, and each batch-read entry, where an
+over-cap entry gets its own problem and the others still run); paged and
+keyset reads are never capped this way. The SQL is not rewritten: rows are
+read until `max_rows + 1`, then the read answers `400 too_many_rows`
+(title `Too many rows`; the detail names the cap and paging only when
+`debug` is on). Exactly `max_rows` rows succeeds.
 
 ## Tests
 

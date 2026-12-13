@@ -250,4 +250,55 @@ Function JaRecordsetToArray(rs)
         JaRecordsetToArray = rows
     End If
 End Function
+
+' The capped variant of JaRecordsetToArray for an unpaged read (contract
+' B.6): reads rows until cap + 1 have been seen and NEVER past the extra
+' one -- the SQL is not rewritten, the statement is simply released.
+' Returns { rows, over } where rows is the same array shape
+' JaRecordsetToArray returns (Array() when empty) and over (a Dictionary,
+' Nothing when the cap held) testifies the extra row existed, so the
+' caller can answer 400 too_many_rows and close the recordset it
+' abandons. cap is a Long read with CLng by the caller (0 or negative
+' means no cap: every row is read, exactly as JaRecordsetToArray does).
+' Each field is read ONCE into a local (through MSDASQL a long field's
+' Value can be read only once per row), and an early abandon leaves the
+' recordset open for the caller to Close.
+Function JaRecordsetToArrayCapped(rs, cap)
+    Dim res, rows(), rowCount, i, dict, fld, val, capValue
+    Set res = Server.CreateObject("Scripting.Dictionary")
+    res.Add "over", Nothing
+    rowCount = 0
+    capValue = CLng(cap)
+    Do While Not rs.EOF
+        If capValue > 0 Then
+            If rowCount >= capValue Then
+                ' The extra row exists: stop here, never reading its
+                ' fields or advancing the recordset any further.
+                Set res("over") = Server.CreateObject("Scripting.Dictionary")
+                res("over").Add "cap", capValue
+                Exit Do
+            End If
+        End If
+        ReDim Preserve rows(rowCount)
+        Set dict = Server.CreateObject("Scripting.Dictionary")
+        For i = 0 To rs.Fields.Count - 1
+            Set fld = rs.Fields(i)
+            JaAssign val, fld.Value
+            If IsNull(val) Or IsEmpty(val) Then
+                dict.Add CStr(fld.Name), Null
+            Else
+                dict.Add CStr(fld.Name), val
+            End If
+        Next
+        Set rows(rowCount) = dict
+        rowCount = rowCount + 1
+        rs.MoveNext
+    Loop
+    If rowCount = 0 Then
+        res.Add "rows", Array()
+    Else
+        res.Add "rows", rows
+    End If
+    Set JaRecordsetToArrayCapped = res
+End Function
 %>

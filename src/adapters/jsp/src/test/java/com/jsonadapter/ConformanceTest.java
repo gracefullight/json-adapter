@@ -449,6 +449,8 @@ public class ConformanceTest {
         cfg.defaultHost = "main";
         cfg.pagingDefaultSize = fixture.path("paging").path("default_size").asInt(2);
         cfg.pagingMaxSize = fixture.path("paging").path("max_size").asInt(3);
+        cfg.pagingMaxRows = fixture.path("paging").hasNonNull("max_rows")
+                ? fixture.path("paging").get("max_rows").intValue() : null;
         cfg.filtersMaxInValues = fixture.path("filters").path("max_in_values").asInt(3);
 
         String url = "jdbc:h2:mem:conformance;DB_CLOSE_DELAY=-1";
@@ -509,6 +511,7 @@ public class ConformanceTest {
                     }
                 }
                 qc.timeout = q.hasNonNull("timeout") ? q.get("timeout").intValue() : null;
+                qc.maxRows = q.hasNonNull("max_rows") ? q.get("max_rows").intValue() : null;
                 host.queries.put(entry.getKey(), qc);
             }
         }

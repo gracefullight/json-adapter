@@ -80,13 +80,15 @@ cfg.Add "queries", queries
 | `array_params` | optional: the subset of `params` sent as a JSON array of scalars; each `:name` occurrence expands into one bound `?` per element (for reads and writes, and when the name appears twice); declared by wrapping the definition in `JaArrayParams(def, Array("ids"))` |
 | `server_params` | optional: names whose values come only from the auth hook, never from the client; declared by wrapping the definition in `JaServerParams(def, Array("userId"))` |
 | `filters` | allowed filter columns (reads); the SQL needs one `{filters}` marker after `WHERE` |
+| `max_rows` | optional, reads only: the row cap for an unpaged read of this query (over the cap answers `400 too_many_rows`); declared by wrapping the definition in `JaQueryMaxRows(def, rows)` |
 
 `cfg("connections")` maps names to ADO connection strings, or to
 `JaConnectionDef(connStr, table)` dictionaries that also name the
 connection's idempotency table for keyed writes (contract B.2.4); a
 plain connection string keeps working unchanged, and a query may instead
 carry its own `idempotency_table` entry. `cfg("paging")`
-(`default_size`, `max_size`, `dialect`) and `cfg("filters")`
+(`default_size`, `max_size`, `dialect`, and the optional `max_rows` cap for
+unpaged reads, contract B.6) and `cfg("filters")`
 (`max_in_values`) apply here too.
 
 **Shared manifest**: add a `query_manifest` entry naming one neutral JSON
@@ -179,6 +181,15 @@ cursor values bound — no OFFSET grows with depth. `after` beside `page` or
 malformed cursor. The keyset columns MUST be `NOT NULL` and together
 identify a row uniquely (end with a unique key); a keyset column missing
 from, or `NULL` in, a result row is `500 server_error`.
+An unpaged read can be capped with `paging.max_rows` (an adapter-wide
+default) or a query's own `JaQueryMaxRows(def, rows)`, which overrides it —
+both positive whole numbers, unset means no cap. The cap applies only to
+the plain `{data}` shape (GET reads, body reads, and each batch-read
+entry, where an over-cap entry gets its own problem and the others still
+run); paged and keyset reads are never capped this way. The SQL is not
+rewritten: rows are read until `max_rows + 1`, then the read answers
+`400 too_many_rows` (title `Too many rows`; the detail names the cap and
+paging only when `debug` is on). Exactly `max_rows` rows succeeds.
 A write query whose SQL contains a `{filters}` marker is
 refused with `500 server_error` (a configuration error), and an image over the
 configured dimensions is refused with `413 too_large`.
@@ -259,7 +270,7 @@ like the idempotency rows. Without the tracking entries nothing changes.
 - Upload: HTTP `201` with `{ "file", "folder", "size", "url"? }`.
 - Errors: RFC 9457 `application/problem+json` with `type`, `title`, `status`,
   `code` (`bad_request`, `unauthenticated`, `forbidden`, `unknown_query`,
-  `wrong_method`, `batch_failed`, `too_large`, `unsupported_type`,
+  `wrong_method`, `batch_failed`, `too_many_rows`, `too_large`, `unsupported_type`,
   `server_error`) and `detail` only when `debug` is on. Every response keeps
   `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`.
 
@@ -353,6 +364,7 @@ Run these against a deployed `config.asp` pointing at a disposable test database
 - [ ] Paged read with `total=false` returns `page.hasMore` (true on a full page with more rows, false on the last page), no `total` field, and runs no COUNT.
 - [ ] Paged read with `total=bogus` is refused `400 bad_request`; `total` without `page` is ignored like `size`.
 - [ ] Keyset read (`after=` first page, then `page.next`) walks every row exactly once in keyset order; an insert between pages does not shift or repeat rows; `after` with `page`/`total`, on a keyless query, or with a malformed cursor is `400 bad_request`; `size` clamps as in page paging. (Covered by conformance cases 115–130 via the HTTP runner.)
+- [ ] Unpaged read capped with `paging.max_rows` / `JaQueryMaxRows`: exactly the cap succeeds, one row over answers `400 too_many_rows` (title `Too many rows`, no `detail` with debug off, a detail naming the cap and paging with debug on), a paged read of the same query is unaffected, and a batch-read entry over the cap fails alone. (Covered by conformance cases 141–147 via the HTTP runner.)
 - [ ] Default paged read runs COUNT + page inside one transaction (both statements answer consistently).
 - [ ] `in` filter refuses lists over the configured cap.
 - [ ] `in`/`notin` filter runs within the cap.

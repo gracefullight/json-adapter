@@ -69,6 +69,12 @@ return [
     'paging' => [
         'default_size' => 20,
         'max_size' => 100,
+        // Optional row cap for unpaged reads (contract B.6): an unpaged
+        // read yielding more rows than this answers 400 too_many_rows
+        // ('Too many rows'). A query's own 'max_rows' overrides it; unset
+        // (the default here) means no cap, exactly as before. Paged and
+        // keyset reads are never capped this way.
+        // 'max_rows' => 1000,
     ],
 
     // Longest value list an in/notin filter may carry.
@@ -144,6 +150,10 @@ return [
             // stopped by it answers 504 timeout where the driver
             // reports it. Unset means no limit.
             // 'timeout' => 10,
+            // Optional row cap for an unpaged read of this query
+            // (contract B.6); overrides paging.max_rows. Over the cap
+            // answers 400 too_many_rows. Unset means no cap.
+            // 'max_rows' => 500,
         ],
         // array_params: the client sends a JSON array of scalars for
         // `ids` and the adapter expands :ids into one bound placeholder

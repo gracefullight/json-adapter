@@ -15,7 +15,12 @@
   },
   "paging": {
     "defaultSize": 20,
-    "maxSize": 100
+    "maxSize": 100,
+    // Optional row cap for unpaged reads (contract B.6): an unpaged read
+    // yielding more rows than this answers 400 too_many_rows ("Too many
+    // rows"). A query's own "max_rows" overrides it; null (unset) means no
+    // cap. Paged and keyset reads are never capped this way.
+    "maxRows": null
   },
   // Default per-statement time limit in whole seconds for every query
   // (contract B.3.1), applied with Statement.setQueryTimeout; a query's own

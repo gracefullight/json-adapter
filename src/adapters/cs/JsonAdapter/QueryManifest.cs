@@ -87,6 +87,7 @@ public static class QueryManifest
         // value reads as 0, which the check reports; the request path
         // treats it as unset — exactly the inline behaviour).
         queryDef.Timeout = TimeoutValue(obj["timeout"]);
+        queryDef.MaxRows = MaxRowsValue(obj["max_rows"]);
         if (obj["keyset"] is JsonArray keyset)
         {
             var columns = new List<JsonAdapterKeysetColumnOptions>();
@@ -129,7 +130,17 @@ public static class QueryManifest
         return result;
     }
 
-    private static int? TimeoutValue(JsonNode? node)
+    private static int? TimeoutValue(JsonNode? node) => WholeNumberValue(node);
+
+    /// <summary>
+    /// The manifest <c>max_rows</c> under the same whole-number rule as
+    /// <see cref="TimeoutValue"/>: a whole JSON integer binds; anything else
+    /// (fractional, string) is present-but-invalid, read as 0 — the check
+    /// reports it and the request path treats it as unset (no cap).
+    /// </summary>
+    private static int? MaxRowsValue(JsonNode? node) => WholeNumberValue(node);
+
+    private static int? WholeNumberValue(JsonNode? node)
     {
         if (node is null || node.GetValueKind() == JsonValueKind.Null)
         {
@@ -137,9 +148,9 @@ public static class QueryManifest
         }
         // JsonNode.Parse numbers: a whole JSON integer binds; anything else
         // (fractional, string) is present-but-invalid, read as 0.
-        if (node is JsonValue value && value.TryGetValue(out int seconds))
+        if (node is JsonValue value && value.TryGetValue(out int whole))
         {
-            return seconds;
+            return whole;
         }
         return 0;
     }

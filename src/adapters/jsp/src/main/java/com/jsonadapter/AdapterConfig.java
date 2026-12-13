@@ -24,6 +24,12 @@ public final class AdapterConfig {
     public String authHookClass;
     public int pagingDefaultSize = 20;
     public int pagingMaxSize = 100;
+    // Default row cap for an unpaged read (contract B.3/B.6): an unpaged
+    // read yielding more rows than this answers 400 too_many_rows. A query's
+    // own maxRows overrides it; null (unset) means no cap. An invalid
+    // configured value is reported by the configuration check and treated
+    // as unset at request time. Paged and keyset reads are never capped.
+    public Integer pagingMaxRows;
     // Default per-statement time limit in whole seconds for every query
     // (contract B.3.1), applied with Statement.setQueryTimeout. A query's
     // own timeout overrides it; null (unset) means no limit. An invalid
@@ -100,6 +106,10 @@ public final class AdapterConfig {
         // null falls back to the adapter-wide queryTimeout, both unset
         // means no limit.
         public Integer timeout;
+        // Row cap for an unpaged read of this query (contract B.3/B.6);
+        // null falls back to the adapter-wide pagingMaxRows, both unset
+        // means no cap. A present-but-invalid value keeps the 0 sentinel.
+        public Integer maxRows;
 
         public boolean hasKind() {
             return kind != null && !kind.isBlank();
@@ -180,6 +190,7 @@ public final class AdapterConfig {
         cfg.authHookClass = auth == null ? null : textOrNull(auth.get("hook"));
         cfg.pagingDefaultSize = Math.max(1, root.path("paging").path("defaultSize").asInt(20));
         cfg.pagingMaxSize = Math.max(1, root.path("paging").path("maxSize").asInt(100));
+        cfg.pagingMaxRows = intOrNull(root.path("paging").get("maxRows"));
         cfg.filtersMaxInValues = Math.max(1, root.path("filters").path("maxInValues").asInt(100));
         cfg.queryTimeout = intOrNull(root.get("queryTimeout"));
         cfg.queryManifest = textOrNull(root.get("queryManifest"));
@@ -238,6 +249,7 @@ public final class AdapterConfig {
                             }
                         }
                         qc.timeout = intOrNull(q.get("timeout"));
+                        qc.maxRows = intOrNull(q.get("max_rows"));
                         if (!qc.hasKind()) {
                             cfg.legacySettings.add("queries." + qName);
                         }
@@ -349,6 +361,7 @@ public final class AdapterConfig {
                     }
                 }
                 qc.timeout = intOrNull(q.get("timeout"));
+                qc.maxRows = intOrNull(q.get("max_rows"));
             }
             if (inlineNames.contains(qName)) {
                 manifestDuplicates.add(qName);
@@ -373,6 +386,7 @@ public final class AdapterConfig {
         cfg.authHookClass = blankToNull(props.getProperty("auth.hook"));
         cfg.pagingDefaultSize = Integer.parseInt(props.getProperty("paging.defaultSize", "20"));
         cfg.pagingMaxSize = Integer.parseInt(props.getProperty("paging.maxSize", "100"));
+        cfg.pagingMaxRows = parseIntOrNull(props.getProperty("paging.maxRows"));
         cfg.filtersMaxInValues = Integer.parseInt(props.getProperty("filters.maxInValues", "100"));
         cfg.queryTimeout = parseIntOrNull(props.getProperty("queryTimeout"));
         cfg.queryManifest = blankToNull(props.getProperty("queryManifest"));
@@ -426,6 +440,7 @@ public final class AdapterConfig {
                 }
             }
             qc.timeout = parseIntOrNull(props.getProperty("query." + name + ".timeout"));
+            qc.maxRows = parseIntOrNull(props.getProperty("query." + name + ".max_rows"));
             if (!qc.hasKind()) {
                 cfg.legacySettings.add("query." + name);
             }

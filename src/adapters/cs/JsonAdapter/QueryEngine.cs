@@ -508,7 +508,7 @@ public sealed partial class QueryEngine(JsonAdapterOptions config, IJsonAdapterA
         {
             return await ExecutePagedAsync(connection, connectionOptions.Provider, sql, fragment, bindings, arrayValues, pageValue!.Value, sizeValue, wantTotalValue ?? true, cancellationToken, timeoutSeconds);
         }
-        return await ExecuteReadAsync(connection, sql, fragment, bindings, arrayValues, cancellationToken, timeoutSeconds);
+        return await ExecuteReadAsync(connection, sql, fragment, bindings, arrayValues, cancellationToken, timeoutSeconds, EffectiveMaxRows(queryDef));
     }
 
     /// <summary>
@@ -778,12 +778,33 @@ public sealed partial class QueryEngine(JsonAdapterOptions config, IJsonAdapterA
         return new JaResponse(200, body, IsProblem: false);
     }
 
-    private static async Task<JaResponse> ExecuteReadAsync(DbConnection connection, string sql, string fragment, Dictionary<string, object?> bindings, Dictionary<string, List<object?>> arrayValues, CancellationToken cancellationToken, int? timeoutSeconds = null)
+    private static async Task<JaResponse> ExecuteReadAsync(DbConnection connection, string sql, string fragment, Dictionary<string, object?> bindings, Dictionary<string, List<object?>> arrayValues, CancellationToken cancellationToken, int? timeoutSeconds = null, int? maxRows = null)
     {
         await using var command = Prepare(connection, sql.Replace("{filters}", fragment), bindings, arrayValues, timeoutSeconds: timeoutSeconds);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        var rows = await JaDatabase.ReadRowsAsync(reader);
-        return new JaResponse(200, new Dictionary<string, object?> { ["data"] = rows }, IsProblem: false);
+        if (maxRows is null)
+        {
+            var rows = await JaDatabase.ReadRowsAsync(reader);
+            return new JaResponse(200, new Dictionary<string, object?> { ["data"] = rows }, IsProblem: false);
+        }
+        // The unpaged row cap (contract B.6): read one row at a time and
+        // stop at the (cap + 1)-th; the SQL is never rewritten. Exactly
+        // cap rows succeeds. Abandoning the reader releases the statement.
+        var capped = new List<Dictionary<string, object?>>();
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            if (capped.Count == maxRows.Value)
+            {
+                throw new JaError("too many rows", $"read returned more than {maxRows.Value} rows (max_rows); page the read instead", 400, "too_many_rows");
+            }
+            var row = new Dictionary<string, object?>(reader.FieldCount, StringComparer.Ordinal);
+            for (var i = 0; i < reader.FieldCount; i++)
+            {
+                row[reader.GetName(i)] = reader.IsDBNull(i) ? null : reader.GetValue(i);
+            }
+            capped.Add(row);
+        }
+        return new JaResponse(200, new Dictionary<string, object?> { ["data"] = capped }, IsProblem: false);
     }
 
     /// <summary>
@@ -1353,6 +1374,16 @@ public sealed partial class QueryEngine(JsonAdapterOptions config, IJsonAdapterA
         PositiveTimeout(queryDef.Timeout) ?? PositiveTimeout(config.QueryTimeout);
 
     private static int? PositiveTimeout(int? value) => value is > 0 ? value : null;
+
+    /// <summary>
+    /// The effective unpaged-read row cap for one query (contract B.3/B.6):
+    /// the query's own MaxRows when positive, else the adapter-wide
+    /// Paging.MaxRows default, else null (no cap). An invalid configured
+    /// value is treated as unset at request time; the configuration check
+    /// reports it.
+    /// </summary>
+    private int? EffectiveMaxRows(JsonAdapterQueryOptions queryDef) =>
+        PositiveTimeout(queryDef.MaxRows) ?? PositiveTimeout(config.Paging.MaxRows);
 
     /// <summary>
     /// True when a provider failure reports a command stopped by its
