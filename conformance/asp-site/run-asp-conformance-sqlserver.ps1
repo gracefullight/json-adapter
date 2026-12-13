@@ -233,7 +233,9 @@ function Test-EnginePresent {
         $engines = @(Get-ChildItem $root -Recurse -Filter 'sqlservr.exe' -ErrorAction SilentlyContinue |
             Select-Object -ExpandProperty FullName)
         foreach ($enginePath in $engines) {
-            Write-Host "engine binary present: $enginePath"
+            $engineItem = Get-Item $enginePath -ErrorAction SilentlyContinue
+            $engineVer = if ($engineItem) { $engineItem.VersionInfo.FileVersion } else { '?' }
+            Write-Host "engine binary present: $enginePath version=$engineVer"
         }
         if ($engines) { return $true }
     }
@@ -316,6 +318,7 @@ function Write-LocalDbInventory {
         $siblings = (Get-ChildItem $copy.DirectoryName -ErrorAction SilentlyContinue | Measure-Object).Count
         $engine = Join-Path $copy.DirectoryName 'sqlservr.exe'
         Write-Host "  files in dir: $siblings; sqlservr.exe alongside: $(Test-Path $engine)"
+        Get-ChildItem $copy.DirectoryName -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "    dir file: $($_.Name) ($($_.Length) bytes)" }
     }
     foreach ($keyPath in @(
         'HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server\Local DB\v15.0',
