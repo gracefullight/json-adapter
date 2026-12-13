@@ -207,6 +207,15 @@ try {
     # (SqlLocalDB.exe create <name> 15.0, then an explicit start); a bare
     # create defaults the instance version, which can resolve to an
     # engine the image lacks, so pin the major version the runner ships.
+    # Diagnostics up front (cheap real calls): which user/context the
+    # instance registry answers to, since LocalDB instances are per-user
+    # and a mismatch would strand the IIS worker on another registry.
+    $versionsRes = Invoke-SqlLocalDb -Exe $sqlLocalDbExe -Arguments @('versions') -AllowFailure
+    Write-Host "SqlLocalDB versions (exit $($versionsRes.ExitCode)):`n$($versionsRes.Output)"
+    $instancesRes = Invoke-SqlLocalDb -Exe $sqlLocalDbExe -Arguments @('info') -AllowFailure
+    Write-Host "SqlLocalDB instances (exit $($instancesRes.ExitCode)):`n$($instancesRes.Output)"
+    Write-Host "whoami: $((& whoami 2>&1 | Out-String).Trim()) USERPROFILE=$env:USERPROFILE"
+
     $infoRes = Invoke-SqlLocalDb -Exe $sqlLocalDbExe -Arguments @('info', $InstanceName) -AllowFailure
     if ($infoRes.ExitCode -ne 0) {
         $createRes = Invoke-SqlLocalDb -Exe $sqlLocalDbExe -Arguments @('create', $InstanceName, '15.0')
@@ -214,7 +223,13 @@ try {
         Write-Host "created LocalDB instance $InstanceName`: $($createRes.Output)"
     }
     $infoRes = Invoke-SqlLocalDb -Exe $sqlLocalDbExe -Arguments @('info', $InstanceName) -AllowFailure
-    if ($infoRes.ExitCode -ne 0) { throw "SqlLocalDB instance $InstanceName is not usable: $($infoRes.Output)" }
+    if ($infoRes.ExitCode -ne 0) {
+        # Creation was reported but the instance is invisible to the next
+        # call (a per-user registry mismatch): surface both outputs and
+        # the full instance list instead of guessing further.
+        $listRes = Invoke-SqlLocalDb -Exe $sqlLocalDbExe -Arguments @('info') -AllowFailure
+        throw "SqlLocalDB instance $InstanceName is not usable after create. Instance list (exit $($listRes.ExitCode)):`n$($listRes.Output)`nSecond info (exit $($infoRes.ExitCode)):`n$($infoRes.Output)"
+    }
     Write-Host "LocalDB instance $InstanceName info:`n$($infoRes.Output)"
     if ($infoRes.Output -notmatch 'Status:\s+Running') {
         $startRes = Invoke-SqlLocalDb -Exe $sqlLocalDbExe -Arguments @('start', $InstanceName) -AllowFailure
@@ -235,7 +250,8 @@ try {
         $instanceStarted = $true
     }
     if (-not (Wait-ForLocalDbInstance -Exe $sqlLocalDbExe -Name $InstanceName)) {
-        throw "LocalDB instance $InstanceName did not reach Running after polling SqlLocalDB.exe info"
+        $lastInfo = Invoke-SqlLocalDb -Exe $sqlLocalDbExe -Arguments @('info', $InstanceName) -AllowFailure
+        throw "LocalDB instance $InstanceName did not reach Running after polling SqlLocalDB.exe info. Last info (exit $($lastInfo.ExitCode)):`n$($lastInfo.Output)"
     }
     Write-Host "LocalDB instance $InstanceName running"
 
