@@ -1,3 +1,6 @@
+> The 2.x API was removed in the next 3.x release. Pages that still need it
+> stay on 3.3.0.
+
 # Migrating from JsonAdapter 2.x to 3.0
 
 3.0 adds the promise API that speaks protocol v3, and v3 is now what a backend

@@ -1,6 +1,6 @@
-import type { LogLevel } from '../logger';
-import { setLogLevel } from '../logger';
 import { JsonAdapterError } from './error';
+import type { LogLevel } from './logger';
+import { setLogLevel } from './logger';
 import type { JsonAdapterHeaders, JsonAdapterOptions } from './types';
 
 /**
@@ -8,7 +8,7 @@ import type { JsonAdapterHeaders, JsonAdapterOptions } from './types';
  * the browser sets while a classic (IIFE) script runs. In ESM/CJS bundles
  * it is null and the only <script> tags belong to the app, not the adapter,
  * so silently calling them (or the /common/adapter default) is exactly
- * what the v3 API must not do.
+ * what the API must not do.
  */
 function detectedDirectory(): string | undefined {
   if (typeof document === 'undefined' || !document.currentScript) {

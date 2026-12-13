@@ -7,7 +7,7 @@ type Db = typeof JsonAdapter;
 /**
  * The typed client (contract B.3.3) at run time: it delegates to the
  * untyped functions unchanged, so every wire request is byte-for-byte the
- * same. The compile-time refusals are in test/v3-typed.ts (checked by
+ * same. The compile-time refusals are in test/typed.ts (checked by
  * `tsc`); this file proves the delegation with the generated queries
  * table from the shared manifest fixture.
  */

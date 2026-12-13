@@ -12,23 +12,10 @@ one wire format, and backend adapters for PHP, Classic ASP, JSP and .NET.
   a minimal PHP + SQLite site you can run in two commands.
 
 - [Install](#install)
-- [3.0 API](#30-api)
+- [API](#api)
 - [Migrating from 2.x](#migrating-from-2x)
 - [Quick start](#quick-start)
 - [Where requests go](#where-requests-go)
-- [API](#api)
-  - [db.get](#dbget)
-  - [db.post](#dbpost)
-  - [db.put](#dbput)
-  - [db.delete](#dbdelete)
-  - [db.filter](#dbfilter)
-  - [db.promise](#dbpromise)
-  - [db.file.upload](#dbfileupload)
-  - [db.fill](#dbfill)
-  - [db.format.innerJoin](#dbformatinnerjoin)
-  - [db.setLogLevel / db.getLogLevel](#dbsetloglevel--dbgetloglevel)
-  - [db.debug / db.log](#dbdebug--dblog)
-- [Deferred objects](#deferred-objects)
 - [Wire format](#wire-format)
 - [Backend adapters](#backend-adapters)
 - [Browser support](#browser-support)
@@ -45,8 +32,8 @@ one wire format, and backend adapters for PHP, Classic ASP, JSP and .NET.
 * It pairs well with a template engine.
 * Borrowing MyBatis conventions: put the queries in the backend, call a method in JS.
 
-JsonAdapter 2.0 needs no jQuery. Requests run through `fetch` and native
-promises, while the public API keeps its jQuery-style shape.
+JsonAdapter needs no jQuery. Requests run through `fetch` and native
+promises.
 
 ## Install
 
@@ -70,7 +57,7 @@ ESM / bundlers:
 import * as db from '@gracefullight/json-adapter';
 
 // or pick the methods you need
-import { get, filter } from '@gracefullight/json-adapter';
+import { query, mutate } from '@gracefullight/json-adapter';
 ```
 
 CommonJS:
@@ -97,13 +84,13 @@ A CDN build works the same way, but note that requests are resolved relative to
 the script's own directory (see [Where requests go](#where-requests-go)), so a
 CDN copy cannot reach your backend. Serve the file from your own origin.
 
-## 3.0 API
+## API
 
-The 3.0 API is a promise-based API that speaks protocol v3, which is the
-backend default (`X-JA-Version: 3` or no header at all). It lives beside the
-2.x API, which keeps working unchanged and now sends `X-JA-Version: 2` to keep
-speaking v2. See [docs/backend-contract.md](docs/backend-contract.md) Part B
-for the wire contract.
+The promise API speaks protocol v3, which is the backend default
+(`X-JA-Version: 3` or no header at all): every request carries
+`X-JA-Version: 3`, so it works against servers that have not been upgraded.
+See [docs/backend-contract.md](docs/backend-contract.md) Part B for the wire
+contract.
 
 ``` js
 import * as db from '@gracefullight/json-adapter';
@@ -340,29 +327,14 @@ run-time behaviour.
 
 ## Migrating from 2.x
 
-The 2.x API is deprecated but still supported. The backend now serves v3 by
-default, so the 2.x API sends `X-JA-Version: 2` on every request to keep the v2
-behavior. [docs/migration-2-to-3.md](docs/migration-2-to-3.md) covers the client
-calls and each adapter's server configuration in full.
+The 2.x API was removed in the next 3.x release. Pages that still call
+`db.get`/`db.post`/`db.put`/`db.delete`, `db.filter`, `db.promise`,
+`db.file.upload`, `db.fill`, `db.format.innerJoin`, `db.debug` or `db.log`
+must move to `db.query`/`db.mutate`/`db.upload` before upgrading, or stay
+on 3.3.0. [docs/migration-2-to-3.md](docs/migration-2-to-3.md) covers the
+client calls and each adapter's server configuration in full.
 
-**Upgrade the client bundle together with the server files.** If you replace
-only the server adapter and keep an old 2.x client bundle (one that sends no
-`X-JA-Version` header), your pages will receive v3 responses and break.
-
-| 2.x | 3.0 |
-| --- | --- |
-| `db.get({ host, name, param })` | `db.query(name, params)` |
-| `db.post` / `db.put` / `db.delete` | `db.mutate(name, params)` with a write query defined on the server |
-| `db.filter(col, sign, value)` then `db.get(...)` | `db.query(name, params, { filter: [...] })` (or `db.where(col, op, value)`) |
-| `db.promise.start()` / `db.promise.end()` | `Promise.all([...])` |
-| `db.file.upload({ target, folder }, cb)` | `db.upload(fileInput, { folder })` |
-| `db.debug(true)` | `db.configure({ logLevel: 'debug' })` (or `db.setLogLevel`) |
-
-The 3.0 API has no global filter queue: filters are passed per call. The endpoint
-is configurable at runtime (`db.configure({ endpoint })`), and errors reject
-instead of resolving through a jQuery-style deferred.
-
-A v3 query may declare an array parameter (server-side `array_params`, spelled
+A query may declare an array parameter (server-side `array_params`, spelled
 `ArrayParams` in .NET configuration and `JaV3ArrayParams` in Classic ASP):
 pass a JSON array of scalars for it and the adapter expands the single
 `:name` placeholder into one bound placeholder per element — for example
@@ -408,386 +380,20 @@ So the built file has to be served next to the adapter it talks to. A script at
 When the client cannot find a `<script>` element (a bundle evaluated after page
 load, for example), `/common/adapter` is used as the default.
 
-There is no option to set this path at runtime. To target another endpoint, pass
-a url as the second argument of any request method:
-
-``` js
-db.get({ any: 'payload' }, 'https://api.example.com/users');
-```
-
-With a custom url the payload is sent exactly as you wrote it — no `ja_*`
-wrapping — and the [filter](#dbfilter) queue is left untouched.
-
-The 3.0 API can also change the endpoints at runtime with
+The endpoints can be changed at runtime with
 `db.configure({ endpoint, uploadEndpoint })`. When `uploadEndpoint` is not
 configured, it is derived from the query endpoint by keeping its extension:
 `json_adapter.php` -> `upload.php`, `json_adapter.jsp` -> `upload.jsp`,
 `json_adapter.asp` -> `upload.asp`, and `/json_adapter` -> `/upload` for the
 .NET routes.
 
-## API
-
-Every request method returns a [deferred](#deferred-objects).
-
-### db.get
-
-Runs SELECT queries.
-
-``` js
-db.get({
-  name: 'getUser',
-  param: [1, 2],
-  paging: true,
-})
-  .then(function (data, status, response) {
-    console.log(data);
-  });
-```
-
-| Option | Sent as | Notes |
-| --- | --- | --- |
-| `host` | `ja_host` | backend host id (multi-database setups) |
-| `name` | `ja_name` | query name declared in the adapter |
-| `param` | `ja_param[]` | positional query parameters |
-| `paging` | `ja_paging` | only sent when set: `true` for page 1 at the adapter's default size, or `{ page: 2, size: 20 }` to request them explicitly |
-| `decode` | `ja_decode` | only sent when it is a boolean |
-| `type: 'custom'` | `ja_type=getDBCust` | selects the custom-query branch instead of `getDBFunc` |
-
-Queued [filters](#dbfilter) are attached as `ja_filter[…]` and the queue is
-cleared.
-
-### db.post
-
-Runs INSERT queries. The payload is a JSON body.
-
-``` js
-db.post({
-  name: 'insertUser',
-  param: [{ id: 1, name: 'eunkwang' }],
-})
-  .then(function (data, status, response) {
-    console.log(data);
-  });
-```
-
-`host`, `name` and `param` are sent as `ja_host`, `ja_name`, `ja_param`;
-`paging`, `decode` and queued filters are ignored (the filter queue survives for
-the next `get`/`put`/`delete`).
-
-### db.put
-
-Runs UPDATE queries.
-
-``` js
-db.filter('code', 'eq', 7);
-
-db.put({
-  name: 'updateUser',
-  param: ['eunkwang'],
-})
-  .then(function (data, status, response) {
-    console.log(data);
-  });
-```
-
-Queued filters are attached as `ja_filter` and cleared.
-
-### db.delete
-
-Runs DELETE queries. Same payload shape and same filter behaviour as `db.put`.
-
-``` js
-db.filter('code', 'in', [1, 2]);
-
-db.delete({
-  name: 'deleteUser',
-  param: [],
-})
-  .then(function (data, status, response) {
-    console.log(data);
-  });
-```
-
-### db.filter
-
-Queues a dynamic condition for the next `get`, `put` or `delete`. Calls nest:
-each one adds a condition to the same queue.
-
-``` js
-db.filter('created_at', 'lt', Date.now(), 'DATE');
-db.filter('code', 'eq', code);
-db.filter('content', 'like', content);
-
-db.get({ name: 'search', param: [] });
-// the queue is emptied by that call
-```
-
-``` js
-db.filter(column, sign, value, format);
-```
-
-| Argument | Meaning |
-| --- | --- |
-| `column` | column name |
-| `sign` | comparison type (`eq`, `lt`, `gt`, `like`, `in`, `notin`, `btw`, …) |
-| `value` | comparison value; an array for `btw`, `between`, `in`, `i`, `notin`, `ni` |
-| `format` | formatting hint passed to the adapter (e.g. `DATE`) |
-
-The client only enforces the array signs: `btw`, `between`, `in`, `i`, `notin`
-and `ni` reject a non-array value. Everything else is interpreted by the backend
-adapter. `db.filter` returns `false` when the arguments are invalid, and a
-missing `column` or `sign` is ignored.
-
-### db.promise
-
-Collects requests and hands their results back in one callback, settling the
-way jQuery's `$.when` did.
-
-``` js
-db.promise.start();
-
-db.get({ name: 'getUser', param: [1] });
-db.get({ name: 'getPosts', param: [1] });
-db.get({ name: 'getTags', param: [1] });
-
-db.promise.end()
-  .then(function () {
-    // arguments holds one (data, status, response) triple per request
-    if (db.promise.result(arguments)) {
-      // every request succeeded and returned a truthy `code`
-    }
-
-    // with parsing, the same arguments become the data set
-    const rows = db.promise.result(arguments, true);
-  })
-  .fail(function (response, status, cause) {
-    // the first failure rejects the whole session
-    dbLog('promise failed: ' + status);
-  });
-```
-
-| Method | Purpose |
-| --- | --- |
-| `db.promise.start()` | starts collecting requests and resets the session |
-| `db.promise.end()` | closes the session and returns the combined deferred |
-| `db.promise.result(args)` | `true` when every response has `code`; otherwise `false` |
-| `db.promise.result(args, true)` | the parsed responses as an array |
-| `db.promise.set(array)` | replaces the collected requests, for hand-rolled ones |
-
-A session with a single request stays unwrapped: its `then` receives
-`(data, status, response)` directly, and `result(arguments)` works on that.
-
-`db.promise.set` is for requests you issued yourself. A plain promise is also
-accepted and treated as a single-value result.
-
-### db.file.upload
-
-Uploads the first selected file of a file input as multipart form data. `target`
-is the **id** of the input element.
-
-``` js
-db.file.upload({
-  type: 'image',                              // image | video | document | excel
-  target: 'avatar',                           // id of the file input
-  folder: '/upload/doc/',                     // required destination folder
-  size: 30,                                   // maximum size in MB
-  pixel: [300, 400],                          // maximum [width, height]
-}, function (result) {
-  if (result.code) {
-    // result.data holds the uploaded file information
-  } else {
-    // the adapter refused the file
-  }
-});
-```
-
-`folder` and `target` are both required; a missing one (or an unknown id) logs
-`upload parameter error` and the callback is never registered. The callback runs
-with the parsed JSON the upload endpoint returned. Failures are logged through
-`db.log`, not passed to the callback.
-
-The form fields are `file`, `folder`, `type`, `size`, `width` and `height`. When
-`FormData` is unavailable, the client falls back to a hidden form posted into an
-iframe and reads the response out of it.
-
-`db.file.delete` exists but does nothing yet.
-
-### db.fill
-
-Writes a data object into the form controls whose `name` matches a key. Values
-are written as text, never as HTML.
-
-``` js
-db.fill({
-  title: 'hello',
-  city: 'busan',
-  bio: 'line',
-});
-```
-
-* `input[type=radio]`, `input[type=checkbox]`: the control whose `value`
-  matches is checked, others are left as they are.
-* every other `input`, `select`, `textarea`: `.value` is set, on every element
-  sharing the name.
-* other elements (`div[name=…]` and so on): text content is set.
-
-``` js
-db.fill(data, {
-  // hooks apply to textarea and to non-form elements
-  summary: function (value) {
-    return Number(value) === 1 ? '11' : '22';
-  },
-});
-
-// third argument: call the hooks only, write nothing
-db.fill(data, hooks, true);
-```
-
-Hooks are not consulted for `input`, `select`. Unknown names are skipped.
-
-### db.format.innerJoin
-
-Merges two query results on a shared column, keeping first-seen order.
-
-``` js
-const rows = Array.from(db.format.innerJoin(data, data2, 'id'));
-
-// [{ id: 1, name: 'a', age: 30 }, { id: 2, name: 'b' }, { id: 3, age: 40 }]
-```
-
-``` js
-db.format.innerJoin(left, right, by, select, omit);
-```
-
-| Argument | Meaning |
-| --- | --- |
-| `left`, `right` | the two row arrays |
-| `by` | join column; rows whose `by` value is `undefined` or `null` are dropped |
-| `select` | optional list of columns to keep |
-| `omit` | when set, `select` becomes the list of columns to drop instead |
-
-Right-side columns overwrite left-side columns on a collision. Despite the
-name, the merge keeps rows that only exist on one side — it joins on the key, it
-does not require a match in both sets.
-
-The returned value is an array that also carries internal string keys, so pass
-it through `Array.from` (or spread it) before treating it as a plain row array.
-
-### db.setLogLevel / db.getLogLevel
-
-``` js
-db.setLogLevel('debug'); // 'debug' | 'info' | 'warn' | 'error' | 'silent'
-db.getLogLevel();        // -> 'debug'
-```
-
-Log levels control which internal messages are emitted:
-
-| Level | What it includes |
-| --- | --- |
-| `debug` | request/response tracing (request method and payload), plus manual `db.log()` messages |
-| `info` | normal lifecycle messages (for example promise-array setup) |
-| `warn` | recoverable problems (invalid parameters / invalid log level) |
-| `error` | failures (request/parse/upload/promise errors) |
-| `silent` | no logs |
-
-The default level is `silent`, which preserves the previous behavior where nothing was logged unless debug mode was enabled. Invalid values passed to `setLogLevel()` are ignored and keep the current level (a warning is logged only when the current level allows warnings).
-
-### db.debug / db.log
-
-``` js
-db.debug(true);     // also accepts 1 and 0; any other value is ignored
-db.log('hello');    // prints with a timestamp only while debug mode is on
-```
-
-`db.debug()` is deprecated; use `db.setLogLevel()` instead. `db.debug(true)` maps to level `debug`, and `db.debug(false)` restores the default level. For compatibility it does not emit a runtime deprecation warning. Requests and their payloads are logged automatically at `debug` level.
-## Deferred objects
-
-Requests return a jQuery-style deferred, not a jQuery deferred.
-
-``` js
-const request = db.get({ name: 'getUser', param: [] });
-
-request.state();          // 'pending' | 'resolved' | 'rejected'
-
-request
-  .done(function (data, status, response) {})
-  .fail(function (response, status, cause) {})
-  .always(function () {});
-
-request
-  .then(function (data, status, response) { return data; }, function (response, status, cause) {})
-  .catch(function (response, status, cause) {})
-  .finally(function () {});
-```
-
-| Handler | Arguments |
-| --- | --- |
-| `done`, first `then` argument | `(data, 'success', response)` |
-| `fail`, second `then` argument, `catch` | `(response, status, cause)` |
-| `always` | the same triple as the outcome it fires on |
-
-Failure statuses mirror what jQuery's ajax stack reported:
-
-| Cause | `response` | `status` | `cause` |
-| --- | --- | --- | --- |
-| HTTP error (non-2xx) | the `Response` | `error` | `null` |
-| body is not valid JSON | the `Response` | `parsererror` | `null` |
-| `fetch` itself rejected | `null` | `error` | the `Error` (e.g. `TypeError: Failed to fetch`) |
-
-`then`, `catch` and `finally` return a new deferred; `done`, `fail` and `always`
-return the original one, like jQuery. `then` follows this wrapper's
-argument-spread convention, not jQuery 3 promise semantics. A rejection with no
-`fail`/`catch` handler is ignored, as jQuery did.
-
-`response` is a fetch [`Response`](https://developer.mozilla.org/en-US/docs/Web/API/Response):
-`response.ok`, `response.status`, `response.headers`. There is no `responseText`.
-
 ## Wire format
 
-The backend adapter is the same contract 1.x used.
-
-`GET` sends the payload as a query string, the way jQuery's `$.param` did:
-
-``` text
-ja_host=main
-ja_type=getDBFunc           # getDBCust when type: 'custom'
-ja_name=getUser
-ja_param[]=1
-ja_param[]=2
-ja_paging=true              # only when set; the object shape serializes as ja_paging[page]=2&ja_paging[size]=20
-ja_decode=true              # only when it is a boolean
-ja_filter[0][column]=age
-ja_filter[0][sign]=gt
-ja_filter[0][value]=10
-ja_filter[0][format]=
-```
-
-`POST`, `PUT` and `DELETE` send the same payload as a JSON body:
-
-``` json
-{
-  "ja_host": "main",
-  "ja_type": "setDBFunc",
-  "ja_name": "updateUser",
-  "ja_param": ["eunkwang"],
-  "ja_filter": [
-    { "column": "code", "sign": "eq", "value": 7, "format": "" }
-  ]
-}
-```
-
-Every request carries these headers:
-
-| Header | Value |
-| --- | --- |
-| `content-type` | `application/json; charset=UTF-8` |
-| `x-ja-version` | `2` (the 2.x API opts into the legacy protocol; the server defaults to v3) |
-| `x-ja-callfrom` | url of the calling page |
-| `x-ja-calltime` | unix time in seconds |
-| `cache-control` | `no-cache` |
-
-Adapters are expected to answer with JSON, and a truthy `code` is what
-`db.promise.result` treats as success, e.g. `{ "code": 1, "data": [] }`.
+Every request carries `X-JA-Version: 3`. Reads are sent as a GET query string
+unless `body: true` is passed, in which case they travel in the POST body;
+writes and batch writes are POST JSON bodies. See
+[docs/backend-contract.md](docs/backend-contract.md) Part B for the full
+contract.
 
 ## Backend adapters
 
@@ -795,9 +401,9 @@ Support level carried over from 1.x:
 
 | Backend | Notes |
 | --- | --- |
-| PHP | full support: queries, filters, custom queries, promise sessions, upload |
-| .NET (`src/adapters/cs/`) | full support: queries, filters, custom queries, promise sessions, upload |
-| Classic ASP | query calls and filters; the original documentation lists no promise support |
+| PHP | full support: queries, filters, custom queries, upload |
+| .NET (`src/adapters/cs/`) | full support: queries, filters, custom queries, upload |
+| Classic ASP | query calls and filters |
 | JSP (`src/adapters/jsp/`) | Jakarta Servlet 6 / Java 21 adapter: queries, filters, paging, writes, uploads (see [src/adapters/jsp/README.md](src/adapters/jsp/README.md)) |
 
 The PHP and .NET adapters ship in this repository: read
@@ -822,7 +428,7 @@ only needed to work on this repository (see [Development](#development)).
 
 | Path | What it is |
 | --- | --- |
-| `src/` | JsonAdapter 2.0 TypeScript source modules (`index.ts` re-exports the public API) |
+| `src/` | JsonAdapter TypeScript source modules (`index.ts` exports the public API) |
 | `dist/json-adapter.mjs` | ESM build, generated by `npm run build` |
 | `dist/json-adapter.cjs` | CommonJS build, generated by `npm run build` |
 | `dist/json-adapter.js` | IIFE build (global `db`), generated by `npm run build` |
@@ -844,49 +450,13 @@ The npm package ships `dist/`, the legacy `json_adapter.js`,
 
 ## Migrating from the jQuery version
 
-1. Remove the jQuery script tag that JsonAdapter required, and any jQuery copy
-   you only loaded for it. Load the 2.0 build instead:
-
-   ``` html
-   <!-- before -->
-   <script src="/common/adapter/jquery.js"></script>
-   <script src="/common/adapter/json_adapter.js"></script>
-
-   <!-- after -->
-   <script src="/common/adapter/json-adapter.js"></script>
-   ```
-
-   `json_adapter.js` (1.2) is still in the repository for pages that cannot drop
-   jQuery yet. It is the only jQuery-based file here and it is not what the npm
-   entry points serve.
-
-2. Call sites stay as they are: `db.get/post/put/delete`, `db.filter`, `db.fill`,
-   `db.format.innerJoin`, `db.promise.start/end/result/set`, `db.file.upload`,
-   `db.debug`, `db.log` and their arguments are unchanged.
-
-3. Handler arguments keep the same shape, but the third argument of a success
-   handler is now a fetch `Response` instead of a jqXHR: use `response.ok`,
-   `response.status`, `response.headers` in place of `jqXHR.status` and
-   `jqXHR.responseText`.
-
-4. HTTP failures no longer come from jQuery's transport. `fail` receives
-   `(response, 'error'|'parsererror', cause)`; a network failure is
-   `(null, 'error', TypeError: Failed to fetch)`.
-
-5. jQuery-only features are gone: `$.ajaxSetup`, `$.ajax` prefilters,
-   `xhrFields`, `dataType`, `beforeSend`, and the jQuery deferred extras
-   (`.pipe`, `.progress`, `.resolve`, `.reject`, `$.when`, `$.Deferred`). Build
-   those on your own `fetch` calls, or keep the legacy file.
-
-6. Requests are cross-origin sensitive now in a different way: the `x-ja-callfrom`
-   and `x-ja-calltime` headers must be allowed by `Access-Control-Allow-Headers`
-   when the adapter lives on another origin. The same goes for
-   `X-JA-Version` on v3 requests, for `Idempotency-Key` when a keyed
-   write crosses origins, and for `X-Request-Id` when your code sends one.
-   To read the response's `X-Request-Id` from browser code, the site must
-   also expose it through `Access-Control-Expose-Headers: X-Request-Id`.
-
-7. IE11 is not supported.
+The legacy jQuery build is `json_adapter.js` (1.2), kept in the repository for
+pages that cannot drop jQuery yet; it is not what the npm entry points serve.
+The current client needs no jQuery: load `dist/json-adapter.js` (the IIFE
+build) or import `@gracefullight/json-adapter`, call
+`db.configure({ endpoint })`, and use the promise API (`db.query`,
+`db.mutate`, `db.upload`). See [Migrating from 2.x](#migrating-from-2x) for the
+call-by-call mapping from the old 2.x functions. IE11 is not supported.
 
 ## Development
 

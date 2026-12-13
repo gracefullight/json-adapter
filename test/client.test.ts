@@ -84,7 +84,7 @@ function brokenJsonResponse(status = 200): Response {
 }
 
 /**
- * Lets the async request pipeline reach the fetch mock. The v3 functions
+ * Lets the async request pipeline reach the fetch mock. The functions
  * await header resolution before calling fetch, so a few microtask hops.
  */
 async function tick(): Promise<void> {
@@ -101,7 +101,7 @@ function headersOf(options: RequestInit): Record<string, string> {
   return (options.headers || {}) as Record<string, string>;
 }
 
-describe('v3 query wire format', () => {
+describe('query wire format', () => {
   let db: Db;
   let fetchMock: FetchMock;
 
@@ -337,7 +337,7 @@ describe('v3 query wire format', () => {
     expect(fetchMock.calls[0].options.signal).toBeInstanceOf(AbortSignal);
   });
 
-  it('sends X-JA-Version: 3 on every v3 request', async () => {
+  it('sends X-JA-Version: 3 on every request', async () => {
     db.query('a');
     db.mutate('b', { id: 1 });
     await tick();
@@ -356,7 +356,7 @@ describe('v3 query wire format', () => {
   });
 });
 
-describe('v3 body read wire format', () => {
+describe('body read wire format', () => {
   let db: Db;
   let fetchMock: FetchMock;
 
@@ -479,7 +479,7 @@ describe('v3 body read wire format', () => {
   });
 });
 
-describe('v3 queryAll wire format', () => {
+describe('queryAll wire format', () => {
   let db: Db;
   let fetchMock: FetchMock;
 
@@ -585,7 +585,7 @@ describe('v3 queryAll wire format', () => {
   });
 });
 
-describe('v3 mutate wire format', () => {
+describe('mutate wire format', () => {
   let db: Db;
   let fetchMock: FetchMock;
 
@@ -636,7 +636,7 @@ describe('v3 mutate wire format', () => {
   });
 });
 
-describe('v3 idempotency keys', () => {
+describe('idempotency keys', () => {
   let db: Db;
   let fetchMock: FetchMock;
 
@@ -746,7 +746,7 @@ describe('v3 idempotency keys', () => {
   });
 });
 
-describe('v3 upload claiming', () => {
+describe('upload claiming', () => {
   let db: Db;
   let fetchMock: FetchMock;
 
@@ -843,7 +843,7 @@ describe('v3 upload claiming', () => {
   });
 });
 
-describe('v3 batch wire format', () => {
+describe('batch wire format', () => {
   let db: Db;
   let fetchMock: FetchMock;
 
@@ -951,7 +951,7 @@ describe('v3 batch wire format', () => {
   });
 });
 
-describe('v3 configure', () => {
+describe('configure', () => {
   let db: Db;
 
   beforeEach(async () => {
@@ -1016,7 +1016,7 @@ describe('v3 configure', () => {
   });
 });
 
-describe('v3 JsonAdapterError mapping', () => {
+describe('JsonAdapterError mapping', () => {
   let db: Db;
   let fetchMock: FetchMock;
 
@@ -1216,7 +1216,7 @@ describe('v3 JsonAdapterError mapping', () => {
   });
 });
 
-describe('v3 endpoint configuration', () => {
+describe('endpoint configuration', () => {
   let db: Db;
 
   beforeEach(async () => {
@@ -1263,7 +1263,7 @@ describe('v3 endpoint configuration', () => {
   });
 });
 
-describe('v3 upload', () => {
+describe('upload', () => {
   let db: Db;
   let fetchMock: FetchMock;
 
@@ -1401,7 +1401,7 @@ describe('v3 upload', () => {
   });
 });
 
-describe('v3 request ids', () => {
+describe('request ids', () => {
   let db: Db;
   let fetchMock: FetchMock;
 
@@ -1521,8 +1521,8 @@ describe('v3 request ids', () => {
   });
 });
 
-describe('v3 exports', () => {
-  it('exposes the new API beside the 2.x one', async () => {
+describe('exports', () => {
+  it('exposes the promise API', async () => {
     const db = await freshDb();
     expect(typeof db.configure).toBe('function');
     expect(typeof db.query).toBe('function');
@@ -1532,9 +1532,6 @@ describe('v3 exports', () => {
     expect(typeof db.upload).toBe('function');
     expect(typeof db.where).toBe('function');
     expect(typeof db.JsonAdapterError).toBe('function');
-    // 2.x stays
-    expect(typeof db.get).toBe('function');
-    expect(typeof db.filter).toBe('function');
   });
 
   it('where builds a filter object', async () => {

@@ -1,5 +1,5 @@
-import type { TypedJsonAdapter } from '../src/v3/typed';
-import { createTypedClient } from '../src/v3/typed';
+import type { TypedJsonAdapter } from '../src/typed';
+import { createTypedClient } from '../src/typed';
 
 /**
  * A generated table in the shape `json-adapter-gen-types` emits (contract
@@ -7,7 +7,7 @@ import { createTypedClient } from '../src/v3/typed';
  * with a filter allowlist and no row hint, one keyset read, one array
  * read, one server-parameter read, and one write. The assertions below
  * pin what the typed client accepts and refuses at compile time; the
- * runtime delegation is exercised in test/v3-typed.test.ts. This file is
+ * runtime delegation is exercised in test/typed.test.ts. This file is
  * type-only: `tsc --noEmit` (which includes this directory through the
  * test tsconfig below) is its test runner, vitest does not run it.
  */

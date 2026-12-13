@@ -4,6 +4,17 @@
 
 * Fixed the demo site's editable examples: the highlighted preview and the textarea now share one box (the library's later-loaded base styles no longer shift the caret and selection off the coloured text, and no second border line shows), and every asset URL carries a content-hash `?v=` version so a deploy cannot pair new pages with hours-old cached CSS or JS.
 
+### Removed
+
+* The 2.x client API: `get`, `post`, `put`, `delete`, `promise`, `file`,
+  `fill`, `filter`, `format`, `debug` and `log` are no longer exported, and
+  nothing in the client sends `X-JA-Version: 2` any more. The promise API
+  (`configure`, `query`, `mutate`, `upload`, `createTypedClient`,
+  `JsonAdapterError`, and the rest of the 3.x surface) is now the only client
+  API and lives directly under `src/` instead of `src/v3/`.
+
+> Pages that call get/post/put/delete, promise, file, fill, filter or format must move to query/mutate/upload before upgrading, or stay on 3.3.0; see docs/migration-2-to-3.md.
+
 ### Changed
 
 * The demo site under `site/` now highlights its code with

@@ -10,6 +10,6 @@
     "esModuleInterop": true,
     "forceConsistentCasingInFileNames": true
   },
-  "include": ["src/**/*.ts", "test/v3-typed.ts", "test/v3-typed.test.ts"],
+  "include": ["src/**/*.ts", "test/typed.ts", "test/typed.test.ts"],
   "exclude": ["node_modules"]
 }
