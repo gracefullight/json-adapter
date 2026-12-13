@@ -336,6 +336,16 @@ function Invoke-ExpressInstall {
                 if (-not $searchRoot) { continue }
                 Get-ChildItem $searchRoot -Recurse -Filter '*.cab' -ErrorAction SilentlyContinue | Select-Object -First 5 | ForEach-Object { Write-Host "  cab: $($_.FullName) ($($_.Length) bytes)" }
             }
+            Write-Host "processes matching SQL/setup/SSEI:"
+            Get-Process -ErrorAction SilentlyContinue |
+                Where-Object { $_.ProcessName -match 'SQL|setup|SSEI' } |
+                ForEach-Object { Write-Host "  $($_.ProcessName) pid=$($_.Id) started=$($_.StartTime)" }
+            $fullOut = Get-Content $bootOutFile -Raw -ErrorAction SilentlyContinue
+            Write-Host "full bootstrapper stdout:`n$fullOut"
+            Write-Host "newest files under TEMP (last 15):"
+            Get-ChildItem $env:TEMP -Recurse -File -ErrorAction SilentlyContinue |
+                Sort-Object LastWriteTime -Descending | Select-Object -First 15 |
+                ForEach-Object { Write-Host "  $($_.LastWriteTime) $($_.FullName) ($($_.Length) bytes)" }
             throw "Express media download produced no setup.exe under $mediaDir; see the bootstrapper output above"
         }
     }
