@@ -756,27 +756,71 @@ public sealed partial class QueryEngine(JsonAdapterOptions config, IJsonAdapterA
 
     private static async Task<JaResponse> ExecuteWriteAsync(DbConnection connection, string sql, Dictionary<string, object?> bindings, Dictionary<string, List<object?>> arrayValues, CancellationToken cancellationToken, DbTransaction? transaction = null, int? timeoutSeconds = null)
     {
-        await using var command = Prepare(connection, sql, bindings, arrayValues, transaction, timeoutSeconds);
-        var affected = await command.ExecuteNonQueryAsync(cancellationToken);
+        var (affected, insertId) = await ExecuteWriteCoreAsync(connection, sql, bindings, arrayValues, cancellationToken, transaction, timeoutSeconds);
         var body = new Dictionary<string, object?>
         {
             ["affected"] = affected,
         };
-        // Insert ids are connection-scoped on these drivers
-        // (LastInsertRowId / last_insert_rowid()): on a pooled connection an
-        // UPDATE would otherwise report a stale id from an earlier request.
-        // A single write reports insertId only for INSERT/REPLACE statements
-        // (contract B.2.2), exactly as a batch step does (B.2.3).
-        if (SqlFirstKeyword(sql) is "insert" or "replace")
+        if (insertId is not null)
         {
-            var insertId = await JaDatabase.GetInsertIdAsync(connection, cancellationToken, transaction);
-            if (insertId is not null)
-            {
-                body["insertId"] = insertId.Value;
-            }
+            body["insertId"] = insertId.Value;
         }
         return new JaResponse(200, body, IsProblem: false);
     }
+
+    /// <summary>
+    /// Executes one write statement (a single write or one batch step) and
+    /// returns its affected count plus its insert id when it inserted.
+    /// Insert ids are connection-scoped on these drivers
+    /// (LastInsertRowId / last_insert_rowid()): on a pooled connection an
+    /// UPDATE would otherwise report a stale id from an earlier request, so
+    /// an id is read only for INSERT/REPLACE statements (contract B.2.2),
+    /// exactly as a batch step does (B.2.3). SqlClient has no insert-id
+    /// property and SCOPE_IDENTITY() is scope-local — a following statement
+    /// is another scope and returns NULL — so for an INSERT/REPLACE on a
+    /// SqlClient connection the identity SELECT is appended to the write's
+    /// own batch (the same shape the Classic ASP adapter uses) and the
+    /// batch runs through a reader: the first result set is the identity
+    /// and RecordsAffected carries the write's count. Every other provider
+    /// and every non-insert keeps the plain ExecuteNonQuery path.
+    /// </summary>
+    private static async Task<(long Affected, long? InsertId)> ExecuteWriteCoreAsync(DbConnection connection, string sql, Dictionary<string, object?> bindings, Dictionary<string, List<object?>> arrayValues, CancellationToken cancellationToken, DbTransaction? transaction = null, int? timeoutSeconds = null)
+    {
+        var isInsert = SqlFirstKeyword(sql) is "insert" or "replace";
+        if (isInsert && IsSqlClientConnection(connection))
+        {
+            await using var command = Prepare(connection, sql + "; SELECT SCOPE_IDENTITY() AS insert_id", bindings, arrayValues, transaction, timeoutSeconds);
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            long? insertId = null;
+            if (await reader.ReadAsync(cancellationToken) && !reader.IsDBNull(0))
+            {
+                insertId = Convert.ToInt64(reader.GetValue(0), CultureInfo.InvariantCulture);
+                if (insertId == 0)
+                {
+                    insertId = null;
+                }
+            }
+            return (reader.RecordsAffected < 0 ? 1 : reader.RecordsAffected, insertId);
+        }
+        await using var plainCommand = Prepare(connection, sql, bindings, arrayValues, transaction, timeoutSeconds);
+        var affected = await plainCommand.ExecuteNonQueryAsync(cancellationToken);
+        long? reportedId = null;
+        if (isInsert)
+        {
+            reportedId = await JaDatabase.GetInsertIdAsync(connection, cancellationToken, transaction);
+        }
+        return (affected, reportedId);
+    }
+
+    /// <summary>
+    /// True when the connection is SqlClient's, detected from its type name
+    /// (the adapter holds no provider reference, the same no-reference
+    /// pattern as the last-insert-id reads). SCOPE_IDENTITY() exists only
+    /// there, so the appended SELECT must never reach another provider.
+    /// </summary>
+    private static bool IsSqlClientConnection(DbConnection connection) =>
+        connection.GetType().FullName is { } typeName
+        && typeName.StartsWith("Microsoft.Data.SqlClient", StringComparison.Ordinal);
 
     private static async Task<JaResponse> ExecuteReadAsync(DbConnection connection, string sql, string fragment, Dictionary<string, object?> bindings, Dictionary<string, List<object?>> arrayValues, CancellationToken cancellationToken, int? timeoutSeconds = null, int? maxRows = null)
     {
@@ -985,7 +1029,12 @@ public sealed partial class QueryEngine(JsonAdapterOptions config, IJsonAdapterA
         var limitSql = dialect == "offset_fetch"
             ? $"ORDER BY {orderBy} OFFSET 0 ROWS FETCH NEXT @ja_limit ROWS ONLY"
             : $"ORDER BY {orderBy} LIMIT @ja_limit";
-        var pageSql = $"SELECT * FROM ({withFilters}) AS ja_page{condition} {limitSql}";
+        // SQL Server rejects ORDER BY inside a derived table (error 1033),
+        // and the keyset columns define the order here, so the inner
+        // top-level ORDER BY tail goes before wrapping; every other
+        // dialect keeps its SQL exactly.
+        var innerSql = dialect == "offset_fetch" ? StripOrderByForDerived(withFilters) : withFilters;
+        var pageSql = $"SELECT * FROM ({innerSql}) AS ja_page{condition} {limitSql}";
         await using var pageCommand = Prepare(connection, pageSql, pageBindings, arrayValues, timeoutSeconds: timeoutSeconds);
         await using var reader = await pageCommand.ExecuteReaderAsync(cancellationToken);
         var fetched = await JaDatabase.ReadRowsAsync(reader);
@@ -1083,7 +1132,17 @@ public sealed partial class QueryEngine(JsonAdapterOptions config, IJsonAdapterA
         // The dialect option (Paging.Dialect) picks the provider's paging
         // syntax: LIMIT/OFFSET for SQLite, PostgreSQL and MySQL, OFFSET/FETCH
         // for SQL Server. OFFSET is bound before the FETCH size there.
+        // SQL Server rejects ORDER BY inside a derived table unless TOP,
+        // OFFSET or FOR XML is also present (error 1033), so for the
+        // offset_fetch dialect the page query keeps the author's own
+        // top-level ORDER BY (OFFSET/FETCH appended to the original
+        // statement, no derived table) and only the COUNT's copy is
+        // stripped; with no top-level ORDER BY the wrap keeps today's
+        // ORDER BY (SELECT NULL). Every other dialect keeps its SQL
+        // exactly.
         var dialect = (config.Paging.Dialect ?? "").Trim().ToLowerInvariant();
+        var orderByPos = dialect == "offset_fetch" ? TopLevelOrderByPos(withFilters) : -1;
+        var innerSql = dialect == "offset_fetch" ? StripOrderByForDerived(withFilters) : withFilters;
 
         if (!wantTotal)
         {
@@ -1092,9 +1151,11 @@ public sealed partial class QueryEngine(JsonAdapterOptions config, IJsonAdapterA
                 ["ja_limit"] = size + 1,
                 ["ja_offset"] = offset,
             };
-            var pageSql = dialect == "offset_fetch"
-                ? $"SELECT * FROM ({withFilters}) AS ja_page ORDER BY (SELECT NULL) OFFSET :ja_offset ROWS FETCH NEXT :ja_limit ROWS ONLY"
-                : $"SELECT * FROM ({withFilters}) AS ja_page LIMIT :ja_limit OFFSET :ja_offset";
+            var pageSql = dialect == "offset_fetch" && orderByPos >= 0
+                ? $"{withFilters} OFFSET :ja_offset ROWS FETCH NEXT :ja_limit ROWS ONLY"
+                : dialect == "offset_fetch"
+                    ? $"SELECT * FROM ({innerSql}) AS ja_page ORDER BY (SELECT NULL) OFFSET :ja_offset ROWS FETCH NEXT :ja_limit ROWS ONLY"
+                    : $"SELECT * FROM ({withFilters}) AS ja_page LIMIT :ja_limit OFFSET :ja_offset";
             await using var pageCommand = Prepare(connection, pageSql, pageBindings, arrayValues, timeoutSeconds: timeoutSeconds);
             await using var reader = await pageCommand.ExecuteReaderAsync(cancellationToken);
             var fetched = await JaDatabase.ReadRowsAsync(reader);
@@ -1119,7 +1180,7 @@ public sealed partial class QueryEngine(JsonAdapterOptions config, IJsonAdapterA
         try
         {
             long total;
-            await using (var countCommand = Prepare(connection, $"SELECT COUNT(*) FROM ({withFilters}) AS ja_count", bindings, arrayValues, transaction, timeoutSeconds))
+            await using (var countCommand = Prepare(connection, $"SELECT COUNT(*) FROM ({innerSql}) AS ja_count", bindings, arrayValues, transaction, timeoutSeconds))
             {
                 total = Convert.ToInt64(await countCommand.ExecuteScalarAsync(cancellationToken), CultureInfo.InvariantCulture);
             }
@@ -1129,9 +1190,11 @@ public sealed partial class QueryEngine(JsonAdapterOptions config, IJsonAdapterA
                 ["ja_limit"] = size,
                 ["ja_offset"] = offset,
             };
-            var pageSql = dialect == "offset_fetch"
-                ? $"SELECT * FROM ({withFilters}) AS ja_page ORDER BY (SELECT NULL) OFFSET :ja_offset ROWS FETCH NEXT :ja_limit ROWS ONLY"
-                : $"SELECT * FROM ({withFilters}) AS ja_page LIMIT :ja_limit OFFSET :ja_offset";
+            var pageSql = dialect == "offset_fetch" && orderByPos >= 0
+                ? $"{withFilters} OFFSET :ja_offset ROWS FETCH NEXT :ja_limit ROWS ONLY"
+                : dialect == "offset_fetch"
+                    ? $"SELECT * FROM ({innerSql}) AS ja_page ORDER BY (SELECT NULL) OFFSET :ja_offset ROWS FETCH NEXT :ja_limit ROWS ONLY"
+                    : $"SELECT * FROM ({withFilters}) AS ja_page LIMIT :ja_limit OFFSET :ja_offset";
             List<Dictionary<string, object?>> rows;
             await using (var pageCommand = Prepare(connection, pageSql, pageBindings, arrayValues, transaction, timeoutSeconds))
             {
@@ -1316,6 +1379,113 @@ public sealed partial class QueryEngine(JsonAdapterOptions config, IJsonAdapterA
             index++;
         }
         return sql[start..index].ToLowerInvariant();
+    }
+
+    /// <summary>
+    /// The index of the last top-level ORDER BY in a statement, or -1 when
+    /// there is none: one scan tracking parenthesis depth and
+    /// single-quoted string literals ('' is an escaped quote), matching
+    /// ORDER, then whitespace (space, tab, CR, LF), then BY as whole
+    /// words, case-insensitively, at depth 0 and outside any literal.
+    /// The offset_fetch paging dialect uses it to keep the author's own
+    /// ORDER BY on the page query itself (SQL Server rejects ORDER BY
+    /// inside a derived table, error 1033) and to strip it from the COUNT
+    /// and keyset wraps; every other dialect never calls it.
+    /// </summary>
+    internal static int TopLevelOrderByPos(string sql)
+    {
+        var pos = -1;
+        var depth = 0;
+        var inLiteral = false;
+        for (var i = 0; i < sql.Length; i++)
+        {
+            var ch = sql[i];
+            if (inLiteral)
+            {
+                if (ch == '\'')
+                {
+                    if (i + 1 < sql.Length && sql[i + 1] == '\'')
+                    {
+                        i++;
+                    }
+                    else
+                    {
+                        inLiteral = false;
+                    }
+                }
+            }
+            else if (ch == '\'')
+            {
+                inLiteral = true;
+            }
+            else if (ch == '(')
+            {
+                depth++;
+            }
+            else if (ch == ')')
+            {
+                if (depth > 0)
+                {
+                    depth--;
+                }
+            }
+            else if (depth == 0 && (ch == 'O' || ch == 'o') && OrderByAt(sql, i))
+            {
+                pos = i;
+            }
+        }
+        return pos;
+    }
+
+    /// <summary>
+    /// True when ORDER followed by whitespace (space, tab, CR, LF, any
+    /// positive run) followed by BY starts at <paramref name="pos"/> as
+    /// whole words (case-insensitive): the character before ORDER and
+    /// after BY, when present, is no identifier character — so
+    /// reorder_by and ORDER BYs never match.
+    /// </summary>
+    private static bool OrderByAt(string sql, int pos)
+    {
+        if (pos > 0 && IsOrderByNameChar(sql[pos - 1]))
+        {
+            return false;
+        }
+        if (pos + 5 > sql.Length || !sql.AsSpan(pos, 5).Equals("ORDER".AsSpan(), StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+        var j = pos + 5;
+        if (j >= sql.Length || !IsOrderBySpace(sql[j]))
+        {
+            return false;
+        }
+        while (j < sql.Length && IsOrderBySpace(sql[j]))
+        {
+            j++;
+        }
+        if (j + 2 > sql.Length || !sql.AsSpan(j, 2).Equals("BY".AsSpan(), StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+        return j + 2 >= sql.Length || !IsOrderByNameChar(sql[j + 2]);
+    }
+
+    private static bool IsOrderBySpace(char ch) => ch is ' ' or '\t' or '\r' or '\n';
+
+    private static bool IsOrderByNameChar(char ch) =>
+        ch is (>= 'A' and <= 'Z') or (>= 'a' and <= 'z') or (>= '0' and <= '9') or '_';
+
+    /// <summary>
+    /// The statement without its top-level ORDER BY tail
+    /// (<see cref="TopLevelOrderByPos"/>), right-trimmed; unchanged when
+    /// it has none. Used where the statement is wrapped in a derived
+    /// table the order does not matter to (COUNT) or where other columns
+    /// define the order (keyset).
+    /// </summary>
+    internal static string StripOrderByForDerived(string sql)
+    {
+        var pos = TopLevelOrderByPos(sql);
+        return pos < 0 ? sql : sql[..pos].TrimEnd();
     }
 
     /// <summary>
@@ -1708,22 +1878,15 @@ public sealed partial class QueryEngine(JsonAdapterOptions config, IJsonAdapterA
                 Dictionary<string, object?> result;
                 try
                 {
-                    await using var command = Prepare(connection, step.Sql, bindings, step.ArrayValues, transaction, step.TimeoutSeconds);
-                    var affected = await command.ExecuteNonQueryAsync(cancellationToken);
+                    // One step, one execution: the shared write core reads
+                    // the insert id only for INSERT/REPLACE steps (contract
+                    // B.2.3; B.2.2 for single writes) and appends
+                    // SCOPE_IDENTITY() in the step's own batch on SqlClient.
+                    var (affected, insertId) = await ExecuteWriteCoreAsync(connection, step.Sql, bindings, step.ArrayValues, cancellationToken, transaction, step.TimeoutSeconds);
                     result = new Dictionary<string, object?> { ["affected"] = affected };
-                    // The insert id is connection-scoped on these drivers
-                    // (LastInsertRowId / last_insert_rowid()): inside a batch it
-                    // still holds an earlier step's id after a step that
-                    // inserted nothing, so read it only for INSERT/REPLACE
-                    // statements (contract B.2.3); single writes apply the
-                    // same rule (contract B.2.2).
-                    if (SqlFirstKeyword(step.Sql) is "insert" or "replace")
+                    if (insertId is not null)
                     {
-                        var insertId = await JaDatabase.GetInsertIdAsync(connection, cancellationToken, transaction);
-                        if (insertId is not null)
-                        {
-                            result["insertId"] = insertId.Value;
-                        }
+                        result["insertId"] = insertId.Value;
                     }
                 }
                 catch (JaError)

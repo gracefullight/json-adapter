@@ -1,9 +1,11 @@
+using System.Data;
 using System.Data.Common;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using JsonAdapter;
+using Microsoft.Data.SqlClient;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -45,6 +47,40 @@ public sealed class ConformanceTests
         return dir?.FullName ?? throw new InvalidOperationException("conformance/cases not found above the test output");
     }
 
+    /// <summary>
+    /// When the JA_CONFORMANCE_SQLSERVER environment variable names the
+    /// SQL Server data source, this harness runs the same cases against a
+    /// real SQL Server (the dotnet-sqlserver-conformance CI job) instead of
+    /// per-case SQLite files: the sqlserver schema variant, the
+    /// ja_conf_main / ja_conf_other databases, and the offset_fetch paging
+    /// dialect. Unset (the hand-written suite's default), everything stays
+    /// SQLite exactly as before. The variable is read only here, in test
+    /// code; production code gains no new setting.
+    /// </summary>
+    private static string? SqlServerConnectionString(string database)
+    {
+        if (Environment.GetEnvironmentVariable("JA_CONFORMANCE_SQLSERVER") is not { Length: > 0 } server)
+        {
+            return null;
+        }
+        var password = Environment.GetEnvironmentVariable("JA_CONFORMANCE_SA_PASSWORD") ?? "";
+        return $"Server={server};Database={database};User Id=sa;Password={password};TrustServerCertificate=True;Encrypt=False";
+    }
+
+    private static bool SqlServerMode => SqlServerConnectionString("master") is not null;
+
+    private static void RegisterSqlServerFactory()
+    {
+        try
+        {
+            DbProviderFactories.GetFactory("Microsoft.Data.SqlClient");
+        }
+        catch (ArgumentException)
+        {
+            DbProviderFactories.RegisterFactory("Microsoft.Data.SqlClient", SqlClientFactory.Instance);
+        }
+    }
+
     public static IEnumerable<object[]> CaseFiles()
     {
         var files = Directory.GetFiles(Path.Combine(Root, "conformance", "cases"), "*.json").OrderBy(f => f, StringComparer.Ordinal);
@@ -63,12 +99,30 @@ public sealed class ConformanceTests
         // same adapter and observe the state the first request left behind.
         // Reseed once, before the first step only.
         ResetSweepGate();
-        var probe = new JsonAdapterFactory(configureServices: _ => { });
-        var dbFile = probe.DbFile;
-        var otherFile = dbFile + ".other";
-        probe.Dispose();
-        Reseed(dbFile);
-        Reseed(otherFile);
+        string dbFile;
+        string otherFile;
+        if (SqlServerMode)
+        {
+            RegisterSqlServerFactory();
+            EnsureSqlServerDatabases();
+            // On SQL Server the case's databases are the shared
+            // ja_conf_main / ja_conf_other pair (the ASP SQL Server run's
+            // databases) and the adapter's main/other connections point at
+            // them; the per-case SQLite file paths below stay unused.
+            dbFile = "";
+            otherFile = "";
+            ReseedSqlServer("ja_conf_main");
+            ReseedSqlServer("ja_conf_other");
+        }
+        else
+        {
+            var probe = new JsonAdapterFactory(configureServices: _ => { });
+            dbFile = probe.DbFile;
+            otherFile = dbFile + ".other";
+            probe.Dispose();
+            Reseed(dbFile);
+            Reseed(otherFile);
+        }
 
         // Generated upload paths captured from earlier steps of this case,
         // by "<folder>|<extension>", so a later exact expectation can name
@@ -248,7 +302,10 @@ public sealed class ConformanceTests
         }
         finally
         {
-            try { File.Delete(otherFile); } catch (IOException) { }
+            if (!SqlServerMode)
+            {
+                try { File.Delete(otherFile); } catch (IOException) { }
+            }
             try { Directory.Delete(uploadScratch, recursive: true); } catch (IOException) { }
         }
 
@@ -291,27 +348,13 @@ public sealed class ConformanceTests
     {
         if (caseJson["seed_uploads"] is JsonArray rows && rows.Count > 0)
         {
-            using var connection = new SqliteConnection("Data Source=" + dbFile + ";Pooling=False");
-            connection.Open();
-            foreach (var rowNode in rows)
+            if (SqlServerMode)
             {
-                var row = rowNode!.AsObject();
-                var createdAt = (string?)row["created_at"] ?? DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture);
-                using var command = connection.CreateCommand();
-                command.CommandText = "INSERT INTO ja_uploads (path, claimed, created_at) VALUES ($path, $claimed, $created_at)";
-                var pathParam = command.CreateParameter();
-                pathParam.ParameterName = "$path";
-                pathParam.Value = (string?)row["path"] ?? "";
-                command.Parameters.Add(pathParam);
-                var claimedParam = command.CreateParameter();
-                claimedParam.ParameterName = "$claimed";
-                claimedParam.Value = (int?)row["claimed"] ?? 0;
-                command.Parameters.Add(claimedParam);
-                var createdParam = command.CreateParameter();
-                createdParam.ParameterName = "$created_at";
-                createdParam.Value = createdAt;
-                command.Parameters.Add(createdParam);
-                command.ExecuteNonQuery();
+                SeedCaseUploadsSqlServer(rows);
+            }
+            else
+            {
+                SeedCaseUploadsSqlite(rows, dbFile);
             }
         }
         if (caseJson["seed_files"] is JsonArray files)
@@ -323,6 +366,61 @@ public sealed class ConformanceTests
                 Directory.CreateDirectory(dir);
                 File.WriteAllText(Path.Combine(dir, (string?)file["name"] ?? ""), "seeded");
             }
+        }
+    }
+
+    private static void SeedCaseUploadsSqlite(JsonArray rows, string dbFile)
+    {
+        using var connection = new SqliteConnection("Data Source=" + dbFile + ";Pooling=False");
+        connection.Open();
+        foreach (var rowNode in rows)
+        {
+            var row = rowNode!.AsObject();
+            var createdAt = (string?)row["created_at"] ?? DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture);
+            using var command = connection.CreateCommand();
+            command.CommandText = "INSERT INTO ja_uploads (path, claimed, created_at) VALUES ($path, $claimed, $created_at)";
+            var pathParam = command.CreateParameter();
+            pathParam.ParameterName = "$path";
+            pathParam.Value = (string?)row["path"] ?? "";
+            command.Parameters.Add(pathParam);
+            var claimedParam = command.CreateParameter();
+            claimedParam.ParameterName = "$claimed";
+            claimedParam.Value = (int?)row["claimed"] ?? 0;
+            command.Parameters.Add(claimedParam);
+            var createdParam = command.CreateParameter();
+            createdParam.ParameterName = "$created_at";
+            createdParam.Value = createdAt;
+            command.Parameters.Add(createdParam);
+            command.ExecuteNonQuery();
+        }
+    }
+
+    private static void SeedCaseUploadsSqlServer(JsonArray rows)
+    {
+        using var connection = new SqlConnection(SqlServerConnectionString("ja_conf_main"));
+        connection.Open();
+        foreach (var rowNode in rows)
+        {
+            var row = rowNode!.AsObject();
+            var createdAtText = (string?)row["created_at"];
+            var createdAt = createdAtText is null
+                ? DateTime.UtcNow
+                : DateTime.Parse(createdAtText, System.Globalization.CultureInfo.InvariantCulture);
+            using var command = connection.CreateCommand();
+            command.CommandText = "INSERT INTO ja_uploads (path, claimed, created_at) VALUES (@path, @claimed, @created_at)";
+            var pathParam = command.CreateParameter();
+            pathParam.ParameterName = "@path";
+            pathParam.Value = (string?)row["path"] ?? "";
+            command.Parameters.Add(pathParam);
+            var claimedParam = command.CreateParameter();
+            claimedParam.ParameterName = "@claimed";
+            claimedParam.Value = ((int?)row["claimed"] ?? 0) != 0;
+            command.Parameters.Add(claimedParam);
+            var createdParam = command.CreateParameter();
+            createdParam.ParameterName = "@created_at";
+            createdParam.Value = createdAt;
+            command.Parameters.Add(createdParam);
+            command.ExecuteNonQuery();
         }
     }
 
@@ -359,8 +457,52 @@ public sealed class ConformanceTests
     private static string SchemaPath()
     {
         var dialects = Fixture["schema"]!["dialects"]!.AsObject();
-        var file = (string?)dialects["sqlite"] ?? (string?)Fixture["schema"]!["file"];
+        var dialectKey = SqlServerMode ? "sqlserver" : "sqlite";
+        var file = (string?)dialects[dialectKey] ?? (string?)Fixture["schema"]!["file"];
         return Path.Combine(Root, "conformance", file!);
+    }
+
+    /// <summary>
+    /// Creates ja_conf_main / ja_conf_other on the SQL Server when absent
+    /// (the ASP SQL Server run creates the same pair): the harness's reseed
+    /// drops and recreates the tables per case, so the databases need no
+    /// cleanup beyond this.
+    /// </summary>
+    private static void EnsureSqlServerDatabases()
+    {
+        using var connection = new SqlConnection(SqlServerConnectionString("master"));
+        connection.Open();
+        foreach (var database in new[] { "ja_conf_main", "ja_conf_other" })
+        {
+            using var command = connection.CreateCommand();
+            command.CommandText = $"IF DB_ID(N'{database}') IS NULL CREATE DATABASE [{database}];";
+            command.ExecuteNonQuery();
+        }
+    }
+
+    /// <summary>
+    /// Reseeds one SQL Server database from the fixture's sqlserver schema
+    /// variant, statement by statement (SqlClient batching would reject the
+    /// schema file's CREATE TABLE ... IDENTITY statements mixed with other
+    /// statements in one batch in some orders, so each statement runs on
+    /// its own like the SQLite reseed does).
+    /// </summary>
+    private static void ReseedSqlServer(string database)
+    {
+        using var connection = new SqlConnection(SqlServerConnectionString(database));
+        connection.Open();
+        var schema = string.Join("\n", File.ReadAllLines(SchemaPath()).Where(line => !line.TrimStart().StartsWith("--", StringComparison.Ordinal)));
+        foreach (var statement in schema.Split(';'))
+        {
+            var text = statement.Trim();
+            if (text.Length == 0)
+            {
+                continue;
+            }
+            using var command = connection.CreateCommand();
+            command.CommandText = text;
+            command.ExecuteNonQuery();
+        }
     }
 
     private static Dictionary<string, string?> BuildExtraConfig(string dbFile, string otherFile, string uploadScratch)
@@ -376,13 +518,28 @@ public sealed class ConformanceTests
             config["JsonAdapter:Paging:MaxRows"] = paging["max_rows"]!.ToString();
         }
         config["JsonAdapter:Filters:MaxInValues"] = filters["max_in_values"]!.ToString();
+        if (SqlServerMode)
+        {
+            // SQL Server paging dialect: the same offset_fetch setting the
+            // ASP SQL Server run uses. No other adapter setting changes.
+            config["JsonAdapter:Paging:Dialect"] = "offset_fetch";
+        }
 
         var connections = Fixture["connections"]!.AsObject();
         foreach (var (connName, connNode) in connections)
         {
-            var path = connName == "other" ? otherFile : dbFile;
-            config[$"JsonAdapter:Connections:{connName}:Provider"] = "Microsoft.Data.Sqlite";
-            config[$"JsonAdapter:Connections:{connName}:ConnectionString"] = "Data Source=" + path + ";Pooling=False";
+            if (SqlServerMode)
+            {
+                var database = connName == "other" ? "ja_conf_other" : "ja_conf_main";
+                config[$"JsonAdapter:Connections:{connName}:Provider"] = "Microsoft.Data.SqlClient";
+                config[$"JsonAdapter:Connections:{connName}:ConnectionString"] = SqlServerConnectionString(database);
+            }
+            else
+            {
+                var path = connName == "other" ? otherFile : dbFile;
+                config[$"JsonAdapter:Connections:{connName}:Provider"] = "Microsoft.Data.Sqlite";
+                config[$"JsonAdapter:Connections:{connName}:ConnectionString"] = "Data Source=" + path + ";Pooling=False";
+            }
             var table = (string?)connNode!["idempotency_table"];
             if (table is not null)
             {

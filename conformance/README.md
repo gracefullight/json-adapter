@@ -116,7 +116,11 @@ dotnet and java CI jobs, with no workflow changes:
   dispatched exactly as `json_adapter.php` does,
   including version selection).
 - .NET: `src/adapters/cs/JsonAdapter.Tests/ConformanceTests.cs` (SQLite through the
-  test host, config built from the fixture).
+  test host, config built from the fixture). The same harness also runs
+  against a real SQL Server through SqlClient (`dotnet-sqlserver-conformance`
+  job, below), selected by the `JA_CONFORMANCE_SQLSERVER` environment
+  variable (test code only; production settings are unchanged) with the
+  `offset_fetch` paging dialect and the SQL Server schema variant.
 - JSP: `src/adapters/jsp/src/test/java/com/jsonadapter/ConformanceTest.java` (H2).
 
 Failures report the case file name. The per-adapter hand-written tests stay;
@@ -360,6 +364,23 @@ answer the wrapper installs it from a pinned, SHA-256-verified source
 — `SQLEXPR_x64_ENU.exe` 16.0.1000.6, a silent named-instance install.
 On a developer machine with SQLEXPRESS already installed that step is
 skipped.
+
+### Running the .NET suite on SQL Server in CI
+
+The `dotnet-sqlserver-conformance` job in `.github/workflows/ci.yml`
+runs the same 148 cases against SQL Server 2022 through SqlClient
+(`ConformanceTests` with `JA_CONFORMANCE_SQLSERVER` set): the in-process
+harness points the `main`/`other` connections at `ja_conf_main` /
+`ja_conf_other` (created when absent, reseeded from
+`conformance/test/conformance-schema-sqlserver.sql` before every case),
+selects the `offset_fetch` paging dialect, and registers the SqlClient
+factory — no other adapter setting changes. The engine runs as a
+service container (`mcr.microsoft.com/mssql/server`, pinned by digest,
+health-checked) on `ubuntu-latest`; the only container settings are the
+ones the image itself requires to start (licence acceptance and the `sa`
+password, a throwaway value written in the workflow). Case 148 (a paged
+read keeps the query's own ORDER BY) runs here exactly as in the SQLite
+run.
 
 ### Running the SQL Server suite in CI
 
