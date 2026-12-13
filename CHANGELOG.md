@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.8.0](https://github.com/gracefullight/json-adapter/compare/v3.7.0...v3.8.0) (2026-12-13)
+
+
+### Bug Fixes
+
+* **dotnet:** keep ORDER BY and report insertId on SQL Server ([#68](https://github.com/gracefullight/json-adapter/issues/68)) ([0338d42](https://github.com/gracefullight/json-adapter/commit/0338d4201e634ef16d216fee43ef590978cffc4a))
+
 ## [3.7.0](https://github.com/gracefullight/json-adapter/compare/v3.6.0...v3.7.0) (2026-12-13)
 
 
