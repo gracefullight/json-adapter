@@ -756,27 +756,71 @@ public sealed partial class QueryEngine(JsonAdapterOptions config, IJsonAdapterA
 
     private static async Task<JaResponse> ExecuteWriteAsync(DbConnection connection, string sql, Dictionary<string, object?> bindings, Dictionary<string, List<object?>> arrayValues, CancellationToken cancellationToken, DbTransaction? transaction = null, int? timeoutSeconds = null)
     {
-        await using var command = Prepare(connection, sql, bindings, arrayValues, transaction, timeoutSeconds);
-        var affected = await command.ExecuteNonQueryAsync(cancellationToken);
+        var (affected, insertId) = await ExecuteWriteCoreAsync(connection, sql, bindings, arrayValues, cancellationToken, transaction, timeoutSeconds);
         var body = new Dictionary<string, object?>
         {
             ["affected"] = affected,
         };
-        // Insert ids are connection-scoped on these drivers
-        // (LastInsertRowId / last_insert_rowid()): on a pooled connection an
-        // UPDATE would otherwise report a stale id from an earlier request.
-        // A single write reports insertId only for INSERT/REPLACE statements
-        // (contract B.2.2), exactly as a batch step does (B.2.3).
-        if (SqlFirstKeyword(sql) is "insert" or "replace")
+        if (insertId is not null)
         {
-            var insertId = await JaDatabase.GetInsertIdAsync(connection, cancellationToken, transaction);
-            if (insertId is not null)
-            {
-                body["insertId"] = insertId.Value;
-            }
+            body["insertId"] = insertId.Value;
         }
         return new JaResponse(200, body, IsProblem: false);
     }
+
+    /// <summary>
+    /// Executes one write statement (a single write or one batch step) and
+    /// returns its affected count plus its insert id when it inserted.
+    /// Insert ids are connection-scoped on these drivers
+    /// (LastInsertRowId / last_insert_rowid()): on a pooled connection an
+    /// UPDATE would otherwise report a stale id from an earlier request, so
+    /// an id is read only for INSERT/REPLACE statements (contract B.2.2),
+    /// exactly as a batch step does (B.2.3). SqlClient has no insert-id
+    /// property and SCOPE_IDENTITY() is scope-local — a following statement
+    /// is another scope and returns NULL — so for an INSERT/REPLACE on a
+    /// SqlClient connection the identity SELECT is appended to the write's
+    /// own batch (the same shape the Classic ASP adapter uses) and the
+    /// batch runs through a reader: the first result set is the identity
+    /// and RecordsAffected carries the write's count. Every other provider
+    /// and every non-insert keeps the plain ExecuteNonQuery path.
+    /// </summary>
+    private static async Task<(long Affected, long? InsertId)> ExecuteWriteCoreAsync(DbConnection connection, string sql, Dictionary<string, object?> bindings, Dictionary<string, List<object?>> arrayValues, CancellationToken cancellationToken, DbTransaction? transaction = null, int? timeoutSeconds = null)
+    {
+        var isInsert = SqlFirstKeyword(sql) is "insert" or "replace";
+        if (isInsert && IsSqlClientConnection(connection))
+        {
+            await using var command = Prepare(connection, sql + "; SELECT SCOPE_IDENTITY() AS insert_id", bindings, arrayValues, transaction, timeoutSeconds);
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            long? insertId = null;
+            if (await reader.ReadAsync(cancellationToken) && !reader.IsDBNull(0))
+            {
+                insertId = Convert.ToInt64(reader.GetValue(0), CultureInfo.InvariantCulture);
+                if (insertId == 0)
+                {
+                    insertId = null;
+                }
+            }
+            return (reader.RecordsAffected < 0 ? 1 : reader.RecordsAffected, insertId);
+        }
+        await using var plainCommand = Prepare(connection, sql, bindings, arrayValues, transaction, timeoutSeconds);
+        var affected = await plainCommand.ExecuteNonQueryAsync(cancellationToken);
+        long? reportedId = null;
+        if (isInsert)
+        {
+            reportedId = await JaDatabase.GetInsertIdAsync(connection, cancellationToken, transaction);
+        }
+        return (affected, reportedId);
+    }
+
+    /// <summary>
+    /// True when the connection is SqlClient's, detected from its type name
+    /// (the adapter holds no provider reference, the same no-reference
+    /// pattern as the last-insert-id reads). SCOPE_IDENTITY() exists only
+    /// there, so the appended SELECT must never reach another provider.
+    /// </summary>
+    private static bool IsSqlClientConnection(DbConnection connection) =>
+        connection.GetType().FullName is { } typeName
+        && typeName.StartsWith("Microsoft.Data.SqlClient", StringComparison.Ordinal);
 
     private static async Task<JaResponse> ExecuteReadAsync(DbConnection connection, string sql, string fragment, Dictionary<string, object?> bindings, Dictionary<string, List<object?>> arrayValues, CancellationToken cancellationToken, int? timeoutSeconds = null, int? maxRows = null)
     {
@@ -1834,22 +1878,15 @@ public sealed partial class QueryEngine(JsonAdapterOptions config, IJsonAdapterA
                 Dictionary<string, object?> result;
                 try
                 {
-                    await using var command = Prepare(connection, step.Sql, bindings, step.ArrayValues, transaction, step.TimeoutSeconds);
-                    var affected = await command.ExecuteNonQueryAsync(cancellationToken);
+                    // One step, one execution: the shared write core reads
+                    // the insert id only for INSERT/REPLACE steps (contract
+                    // B.2.3; B.2.2 for single writes) and appends
+                    // SCOPE_IDENTITY() in the step's own batch on SqlClient.
+                    var (affected, insertId) = await ExecuteWriteCoreAsync(connection, step.Sql, bindings, step.ArrayValues, cancellationToken, transaction, step.TimeoutSeconds);
                     result = new Dictionary<string, object?> { ["affected"] = affected };
-                    // The insert id is connection-scoped on these drivers
-                    // (LastInsertRowId / last_insert_rowid()): inside a batch it
-                    // still holds an earlier step's id after a step that
-                    // inserted nothing, so read it only for INSERT/REPLACE
-                    // statements (contract B.2.3); single writes apply the
-                    // same rule (contract B.2.2).
-                    if (SqlFirstKeyword(step.Sql) is "insert" or "replace")
+                    if (insertId is not null)
                     {
-                        var insertId = await JaDatabase.GetInsertIdAsync(connection, cancellationToken, transaction);
-                        if (insertId is not null)
-                        {
-                            result["insertId"] = insertId.Value;
-                        }
+                        result["insertId"] = insertId.Value;
                     }
                 }
                 catch (JaError)

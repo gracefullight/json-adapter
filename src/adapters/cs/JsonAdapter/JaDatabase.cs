@@ -52,8 +52,12 @@ internal static class JaDatabase
     /// DbCommand has no portable last-insert-id. The well-known driver
     /// properties cover MySQL (LastInsertedId); Microsoft.Data.Sqlite exposes
     /// none at all, so there the engine's own last_insert_rowid() is read on
-    /// the same connection. Providers with neither report no insert id, as
-    /// the contract allows.
+    /// the same connection. SqlClient has no such property either; its
+    /// SCOPE_IDENTITY() is scope-local (a following statement is another
+    /// scope and returns NULL), so the write paths append it to the write's
+    /// own batch instead (see QueryEngine) and never come through here for
+    /// that read. Providers with neither report no insert id, as the
+    /// contract allows.
     /// </summary>
     public static async Task<long?> GetInsertIdAsync(DbConnection connection, CancellationToken cancellationToken, DbTransaction? transaction = null)
     {
