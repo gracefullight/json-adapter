@@ -221,45 +221,6 @@ function Invoke-ExpressInstall {
     Write-Host "Express SQLEXPRESS installed."
 }
 
-function Assert-TimeoutProbe {
-    param([int]$Port)
-    # One real time-limit check (contract B.3.1) against the deployed
-    # jaSlowProbe query (timeout: 1, declared inline in the deployed config
-    # by the -SqlServer mode): a recursive-CTE statement that runs far
-    # longer than 1 second must be stopped by CommandTimeout and answer
-    # 504 timeout. Real HTTP requests only, each with its own timeout.
-    $base = "http://127.0.0.1:$Port/json_adapter.asp?name=jaSlowProbe&params=%7B%7D"
-    $deadlineAttempts = 3
-    $lastError = ''
-    for ($attempt = 1; $attempt -le $deadlineAttempts; $attempt++) {
-        try {
-            $res = Invoke-WebRequest -Uri $base -UseBasicParsing -TimeoutSec 20 -ErrorAction Stop
-            $body = [string]$res.Content
-            $status = [int]$res.StatusCode
-        } catch {
-            $resp = $_.Exception.Response
-            if ($resp) {
-                $status = [int]$resp.StatusCode
-                $reader = New-Object System.IO.StreamReader($resp.GetResponseStream())
-                $body = $reader.ReadToEnd()
-                $reader.Close()
-            } else {
-                $lastError = $_.Exception.Message
-                continue
-            }
-        }
-        if ($status -ne 504) {
-            throw "time-limit probe: expected 504 timeout, got $status : $body"
-        }
-        if ($body -notmatch '"code"\s*:\s*"timeout"' -or $body -notmatch '"title"\s*:\s*"Query timeout"') {
-            throw "time-limit probe: 504 body is not the timeout problem: $body"
-        }
-        Write-Host "time-limit probe: 504 timeout as expected (attempt $attempt)"
-        return
-    }
-    throw "time-limit probe: no HTTP answer after $deadlineAttempts attempts ($lastError)"
-}
-
 $repoRoot = Get-RepoRoot
 $instanceStarted = $false
 $exitCode = 1
@@ -298,15 +259,51 @@ try {
     )
     if ($KeepSite) { $innerArgs += '-KeepSite' }
     Write-Host "running: powershell.exe $($innerArgs -join ' ')"
-    & powershell.exe @innerArgs
-    $exitCode = $LASTEXITCODE
+    # The suite script owns the IIS lifecycle (start, run, stop in its
+    # finally block), so the time-limit probe must run while that script
+    # has IIS up: launch it without waiting, poll the endpoint with real
+    # requests until it answers, issue the probe, then wait for the
+    # suite's exit code. The probe query (jaSlowProbe) is declared
+    # inline in the deployed config, so it answers from the first
+    # request the site serves, before or after the cases run.
+    $suiteProc = Start-Process -FilePath 'powershell.exe' -ArgumentList ($innerArgs -join ' ') -NoNewWindow -PassThru
+    $probeUrl = "http://127.0.0.1:$Port/json_adapter.asp?name=jaSlowProbe&params=%7B%7D"
+    $probeDone = $false
+    for ($poll = 1; $poll -le 120 -and -not $probeDone; $poll++) {
+        if ($suiteProc.HasExited) { break }
+        try {
+            $res = Invoke-WebRequest -Uri $probeUrl -UseBasicParsing -TimeoutSec 20 -ErrorAction Stop
+            $body = [string]$res.Content
+            $status = [int]$res.StatusCode
+        } catch {
+            $resp = $_.Exception.Response
+            if ($resp) {
+                $status = [int]$resp.StatusCode
+                $reader = New-Object System.IO.StreamReader($resp.GetResponseStream())
+                $body = $reader.ReadToEnd()
+                $reader.Close()
+            } else {
+                continue
+            }
+        }
+        if ($status -eq 504 -and $body -match '"code"\s*:\s*"timeout"' -and $body -match '"title"\s*:\s*"Query timeout"') {
+            Write-Host "time-limit probe: 504 timeout as expected (poll $poll)"
+            $probeDone = $true
+            break
+        }
+        if ($status -eq 200) {
+            throw "time-limit probe: jaSlowProbe answered 200 (not stopped by its 1s limit): $body"
+        }
+    }
+    $suiteProc.WaitForExit()
+    $exitCode = $suiteProc.ExitCode
+    if (-not $probeDone) {
+        throw "time-limit probe: no 504 timeout answer while the suite ran (suite exit $exitCode)"
+    }
     if ($exitCode -ne 0) {
         Write-Host "run-asp-conformance.ps1 (-SqlServer) exit code: $exitCode"
         throw "conformance suite failed against SQL Server (exit $exitCode)"
     }
-
-    # --- One real time-limit check ---
-    Assert-TimeoutProbe -Port $Port
     $exitCode = 0
 } catch {
     Write-Host "run-asp-conformance-sqlserver.ps1 failed: $($_.Exception.Message)"
