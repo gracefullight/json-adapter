@@ -11,7 +11,7 @@ using Xunit;
 namespace JsonAdapter.Tests;
 
 /// <summary>
-/// Shared protocol v3 conformance suite (conformance/ at the repository root):
+/// Shared conformance suite (conformance/ at the repository root):
 /// one language-neutral fixture (conformance/fixture.json) and one JSON file
 /// per case (conformance/cases/*.json), run here against the .NET adapter in
 /// process, in the existing dotnet CI job. The database is reseeded from the
@@ -30,7 +30,7 @@ namespace JsonAdapter.Tests;
 /// removed with the factory.
 /// </summary>
 [Collection(UploadSweepCollection.Name)]
-public sealed class V3ConformanceTests
+public sealed class ConformanceTests
 {
     private static readonly string Root = FindRoot();
     private static readonly JsonObject Fixture = JsonNode.Parse(File.ReadAllText(Path.Combine(Root, "conformance", "fixture.json")))!.AsObject();
@@ -369,48 +369,38 @@ public sealed class V3ConformanceTests
         var paging = Fixture["paging"]!.AsObject();
         var filters = Fixture["filters"]!.AsObject();
         config["JsonAdapter:Debug"] = "false";
-        config["JsonAdapter:DefaultHost"] = "main";
         config["JsonAdapter:Paging:DefaultSize"] = paging["default_size"]!.ToString();
         config["JsonAdapter:Paging:MaxSize"] = paging["max_size"]!.ToString();
         config["JsonAdapter:Filters:MaxInValues"] = filters["max_in_values"]!.ToString();
-
-        // v2 host queries (mirrors of the v3 reads) for the version case.
-        config["JsonAdapter:Hosts:main:Queries:v2GetUser:Sql"] = "SELECT id, name, age, status FROM users WHERE id = ?";
-        config["JsonAdapter:Hosts:main:Queries:v2GetUser:Filters:0"] = "id";
-        config["JsonAdapter:Hosts:main:Queries:v2GetUser:Filters:1"] = "name";
-        config["JsonAdapter:Hosts:main:Queries:v2GetUser:Filters:2"] = "age";
-        config["JsonAdapter:Hosts:main:Queries:v2GetUser:Filters:3"] = "status";
 
         var connections = Fixture["connections"]!.AsObject();
         foreach (var (connName, connNode) in connections)
         {
             var path = connName == "other" ? otherFile : dbFile;
-            config[$"JsonAdapter:V3:Connections:{connName}:Provider"] = "Microsoft.Data.Sqlite";
-            config[$"JsonAdapter:V3:Connections:{connName}:ConnectionString"] = "Data Source=" + path + ";Pooling=False";
+            config[$"JsonAdapter:Connections:{connName}:Provider"] = "Microsoft.Data.Sqlite";
+            config[$"JsonAdapter:Connections:{connName}:ConnectionString"] = "Data Source=" + path + ";Pooling=False";
             var table = (string?)connNode!["idempotency_table"];
             if (table is not null)
             {
-                config[$"JsonAdapter:V3:Connections:{connName}:IdempotencyTable"] = table;
+                config[$"JsonAdapter:Connections:{connName}:IdempotencyTable"] = table;
             }
-            config[$"JsonAdapter:Hosts:{connName}:Provider"] = "Microsoft.Data.Sqlite";
-            config[$"JsonAdapter:Hosts:{connName}:ConnectionString"] = "Data Source=" + path + ";Pooling=False";
         }
 
         // The shared manifest (contract B.3.2): the fixture's queries live
         // in conformance/manifest.json and load through the adapter's own
-        // V3.Manifest support at startup, so the suite proves every
+        // Manifest support at startup, so the suite proves every
         // adapter reads the same file the same way. The fixture's
         // `inline_queries` are the one declared-inline set (case 140's
         // duplicate probe); the factory's base config is replaced by
         // isolateConfig, so nothing else inline leaks in.
         var manifest = (string?)Fixture["manifest"] ?? "conformance/manifest.json";
-        config["JsonAdapter:V3:Manifest"] = Path.Combine(Root, manifest);
+        config["JsonAdapter:Manifest"] = Path.Combine(Root, manifest);
         if (Fixture["inline_queries"] is JsonObject inlineQueries)
         {
             foreach (var (name, node) in inlineQueries)
             {
                 var q = node!.AsObject();
-                var prefix = $"JsonAdapter:V3:Queries:{name}";
+                var prefix = $"JsonAdapter:Queries:{name}";
                 config[$"{prefix}:Kind"] = (string?)q["kind"];
                 config[$"{prefix}:Connection"] = (string?)q["connection"];
                 config[$"{prefix}:Sql"] = (string?)q["sql"];
@@ -815,17 +805,14 @@ public sealed class V3ConformanceTests
     /// <summary>
     /// Test-side auth hook driven by the fixture's auth header
     /// (X-Conformance-Auth): allow / allow-server (supplies the fixture's
-    /// server values) / allow-bare (old-style boolean, supplies nothing) /
+    /// server values) / allow-bare (supplies nothing) /
     /// deny / unauthenticated, plus the per-step deny header
     /// (X-Conformance-Deny-Step) for batch cases. No production code is
     /// touched; the hook is test observation only.
     /// </summary>
     private sealed class HeaderAuth : IJsonAdapterAuth
     {
-        public Task<bool> AuthorizeAsync(JsonAdapterAuthContext context, CancellationToken cancellationToken = default)
-            => Task.FromResult(true);
-
-        public Task<JsonAdapterAuthOutcome> AuthorizeV3OutcomeAsync(JsonAdapterAuthContext context, CancellationToken cancellationToken = default)
+        public Task<JsonAdapterAuthOutcome> AuthorizeOutcomeAsync(JsonAdapterAuthContext context, CancellationToken cancellationToken = default)
         {
             var headers = context.Http.Request.Headers;
             var mode = headers.TryGetValue("X-Conformance-Auth", out var values) ? values.ToString() : "allow";

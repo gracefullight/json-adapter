@@ -11,7 +11,7 @@ namespace JsonAdapter.Tests;
 /// failed expectation (409), $insertId references, and every pre-execution
 /// refusal, each carrying the failing step index.
 /// </summary>
-public sealed class V3BatchTests
+public sealed class BatchTests
 {
     private static JsonObject InsertStep(string name, string userName, int age) => new()
     {
@@ -21,13 +21,13 @@ public sealed class V3BatchTests
 
     private static async Task<int> CountUsersAsync(AdapterHarness harness)
     {
-        var (_, body) = await V3Http.GetAsync(harness.Client, ("name", "v3ListUsers"));
+        var (_, body) = await TestHttp.GetAsync(harness.Client, ("name", "listUsers"));
         return ((JsonArray)body["data"]!).Count;
     }
 
     private static async Task<JsonObject?> ReadUserAsync(AdapterHarness harness, int id)
     {
-        var (_, body) = await V3Http.GetAsync(harness.Client, ("name", "v3GetUser"), ("params", $$"""{"id":{{id}}}"""));
+        var (_, body) = await TestHttp.GetAsync(harness.Client, ("name", "getUser"), ("params", $$"""{"id":{{id}}}"""));
         var data = (JsonArray)body["data"]!;
         return data.Count == 0 ? null : (JsonObject)data[0]!;
     }
@@ -36,11 +36,11 @@ public sealed class V3BatchTests
     public async Task TwoStepsCommitInOneTransaction()
     {
         using var harness = new AdapterHarness(services => services.AddSingleton<IJsonAdapterAuth, AllowAllAuth>());
-        var (status, body) = await V3Http.PostAsync(harness.Client, new JsonObject
+        var (status, body) = await TestHttp.PostAsync(harness.Client, new JsonObject
         {
             ["batch"] = new JsonArray(
-                InsertStep("v3InsertUser", "eve", 22),
-                InsertStep("v3InsertUser", "frank", 23)),
+                InsertStep("insertUser", "eve", 22),
+                InsertStep("insertUser", "frank", 23)),
         });
 
         Assert.Equal(200, status);
@@ -57,15 +57,15 @@ public sealed class V3BatchTests
     {
         // Step 1 (index 1) violates NOT NULL on name; step 0's row must be gone.
         using var harness = new AdapterHarness(services => services.AddSingleton<IJsonAdapterAuth, AllowAllAuth>());
-        var nullName = InsertStep("v3InsertUser", "frank", 23);
+        var nullName = InsertStep("insertUser", "frank", 23);
         ((JsonObject)nullName["params"]!)["name"] = null;
-        using var response = await V3Http.SendAsync(harness.Client, HttpMethod.Post, "/json_adapter",
-            content: V3Http.Content(new JsonObject
+        using var response = await TestHttp.SendAsync(harness.Client, HttpMethod.Post, "/json_adapter",
+            content: TestHttp.Content(new JsonObject
             {
-                ["batch"] = new JsonArray(InsertStep("v3InsertUser", "eve", 22), nullName),
+                ["batch"] = new JsonArray(InsertStep("insertUser", "eve", 22), nullName),
             }.ToJsonString(), "application/json"));
 
-        var body = await V3Http.AssertProblemAsync(response, 500, "server_error");
+        var body = await TestHttp.AssertProblemAsync(response, 500, "server_error");
         Assert.Equal(1, (int?)body["step"]);
         Assert.Null(await ReadUserAsync(harness, 5));
     }
@@ -76,17 +76,17 @@ public sealed class V3BatchTests
         using var harness = new AdapterHarness(services => services.AddSingleton<IJsonAdapterAuth, AllowAllAuth>());
         var update = new JsonObject
         {
-            ["name"] = "v3UpdateUser",
+            ["name"] = "updateUser",
             ["params"] = new JsonObject { ["age"] = 41, ["id"] = 2 },
             ["expect"] = new JsonObject { ["affected"] = 9 },
         };
-        using var response = await V3Http.SendAsync(harness.Client, HttpMethod.Post, "/json_adapter",
-            content: V3Http.Content(new JsonObject
+        using var response = await TestHttp.SendAsync(harness.Client, HttpMethod.Post, "/json_adapter",
+            content: TestHttp.Content(new JsonObject
             {
-                ["batch"] = new JsonArray(InsertStep("v3InsertUser", "eve", 22), update),
+                ["batch"] = new JsonArray(InsertStep("insertUser", "eve", 22), update),
             }.ToJsonString(), "application/json"));
 
-        var body = await V3Http.AssertProblemAsync(response, 409, "batch_failed");
+        var body = await TestHttp.AssertProblemAsync(response, 409, "batch_failed");
         Assert.Equal(1, (int?)body["step"]);
         Assert.Null(await ReadUserAsync(harness, 5));
         Assert.Equal(40, (int?)(await ReadUserAsync(harness, 2))!["age"]);
@@ -98,16 +98,16 @@ public sealed class V3BatchTests
         using var harness = new AdapterHarness(services => services.AddSingleton<IJsonAdapterAuth, AllowAllAuth>());
         var rename = new JsonObject
         {
-            ["name"] = "v3UpdateUser",
+            ["name"] = "updateUser",
             ["params"] = new JsonObject
             {
                 ["age"] = 23,
                 ["id"] = new JsonObject { ["$insertId"] = 0 },
             },
         };
-        var (status, body) = await V3Http.PostAsync(harness.Client, new JsonObject
+        var (status, body) = await TestHttp.PostAsync(harness.Client, new JsonObject
         {
-            ["batch"] = new JsonArray(InsertStep("v3InsertUser", "eve", 22), rename),
+            ["batch"] = new JsonArray(InsertStep("insertUser", "eve", 22), rename),
         });
 
         Assert.Equal(200, status);
@@ -126,12 +126,12 @@ public sealed class V3BatchTests
         using var harness = new AdapterHarness(services => services.AddSingleton<IJsonAdapterAuth, AllowAllAuth>());
         var update = new JsonObject
         {
-            ["name"] = "v3UpdateUser",
+            ["name"] = "updateUser",
             ["params"] = new JsonObject { ["age"] = 41, ["id"] = 2 },
         };
-        var (status, body) = await V3Http.PostAsync(harness.Client, new JsonObject
+        var (status, body) = await TestHttp.PostAsync(harness.Client, new JsonObject
         {
-            ["batch"] = new JsonArray(InsertStep("v3InsertUser", "eve", 22), update),
+            ["batch"] = new JsonArray(InsertStep("insertUser", "eve", 22), update),
         });
 
         Assert.Equal(200, status);
@@ -149,25 +149,25 @@ public sealed class V3BatchTests
         using var harness = new AdapterHarness(services => services.AddSingleton<IJsonAdapterAuth, AllowAllAuth>());
         var update = new JsonObject
         {
-            ["name"] = "v3UpdateUser",
+            ["name"] = "updateUser",
             ["params"] = new JsonObject { ["age"] = 41, ["id"] = 2 },
         };
         var rename = new JsonObject
         {
-            ["name"] = "v3UpdateUser",
+            ["name"] = "updateUser",
             ["params"] = new JsonObject
             {
                 ["age"] = 99,
                 ["id"] = new JsonObject { ["$insertId"] = 1 },
             },
         };
-        using var response = await V3Http.SendAsync(harness.Client, HttpMethod.Post, "/json_adapter",
-            content: V3Http.Content(new JsonObject
+        using var response = await TestHttp.SendAsync(harness.Client, HttpMethod.Post, "/json_adapter",
+            content: TestHttp.Content(new JsonObject
             {
-                ["batch"] = new JsonArray(InsertStep("v3InsertUser", "eve", 22), update, rename),
+                ["batch"] = new JsonArray(InsertStep("insertUser", "eve", 22), update, rename),
             }.ToJsonString(), "application/json"));
 
-        var body = await V3Http.AssertProblemAsync(response, 409, "batch_failed");
+        var body = await TestHttp.AssertProblemAsync(response, 409, "batch_failed");
         Assert.Equal(2, (int?)body["step"]);
         Assert.Null(await ReadUserAsync(harness, 5));
         Assert.Equal(40, (int?)(await ReadUserAsync(harness, 2))!["age"]);
@@ -181,25 +181,25 @@ public sealed class V3BatchTests
         using var harness = new AdapterHarness(services => services.AddSingleton<IJsonAdapterAuth, AllowAllAuth>());
         var update = new JsonObject
         {
-            ["name"] = "v3UpdateUser",
+            ["name"] = "updateUser",
             ["params"] = new JsonObject { ["age"] = 41, ["id"] = 2 },
         };
         var rename = new JsonObject
         {
-            ["name"] = "v3UpdateUser",
+            ["name"] = "updateUser",
             ["params"] = new JsonObject
             {
                 ["age"] = 99,
                 ["id"] = new JsonObject { ["$insertId"] = 0 },
             },
         };
-        using var response = await V3Http.SendAsync(harness.Client, HttpMethod.Post, "/json_adapter",
-            content: V3Http.Content(new JsonObject
+        using var response = await TestHttp.SendAsync(harness.Client, HttpMethod.Post, "/json_adapter",
+            content: TestHttp.Content(new JsonObject
             {
                 ["batch"] = new JsonArray(update, rename),
             }.ToJsonString(), "application/json"));
 
-        var body = await V3Http.AssertProblemAsync(response, 409, "batch_failed");
+        var body = await TestHttp.AssertProblemAsync(response, 409, "batch_failed");
         Assert.Equal(1, (int?)body["step"]);
         Assert.Equal(40, (int?)(await ReadUserAsync(harness, 2))!["age"]);
     }
@@ -210,20 +210,20 @@ public sealed class V3BatchTests
         using var harness = new AdapterHarness(services => services.AddSingleton<IJsonAdapterAuth, AllowAllAuth>());
         var rename = new JsonObject
         {
-            ["name"] = "v3UpdateUser",
+            ["name"] = "updateUser",
             ["params"] = new JsonObject
             {
                 ["age"] = 23,
                 ["id"] = new JsonObject { ["$insertId"] = 1 },
             },
         };
-        using var response = await V3Http.SendAsync(harness.Client, HttpMethod.Post, "/json_adapter",
-            content: V3Http.Content(new JsonObject
+        using var response = await TestHttp.SendAsync(harness.Client, HttpMethod.Post, "/json_adapter",
+            content: TestHttp.Content(new JsonObject
             {
-                ["batch"] = new JsonArray(rename, InsertStep("v3InsertUser", "eve", 22)),
+                ["batch"] = new JsonArray(rename, InsertStep("insertUser", "eve", 22)),
             }.ToJsonString(), "application/json"));
 
-        var body = await V3Http.AssertProblemAsync(response, 400, "bad_request");
+        var body = await TestHttp.AssertProblemAsync(response, 400, "bad_request");
         Assert.Equal(0, (int?)body["step"]);
         Assert.Equal(4, await CountUsersAsync(harness));
     }
@@ -232,15 +232,15 @@ public sealed class V3BatchTests
     public async Task MixedConnectionsAre400AndNothingRuns()
     {
         using var harness = new AdapterHarness(services => services.AddSingleton<IJsonAdapterAuth, AllowAllAuth>());
-        using var response = await V3Http.SendAsync(harness.Client, HttpMethod.Post, "/json_adapter",
-            content: V3Http.Content(new JsonObject
+        using var response = await TestHttp.SendAsync(harness.Client, HttpMethod.Post, "/json_adapter",
+            content: TestHttp.Content(new JsonObject
             {
                 ["batch"] = new JsonArray(
-                    InsertStep("v3InsertUser", "eve", 22),
-                    InsertStep("v3InsertUserOther", "frank", 23)),
+                    InsertStep("insertUser", "eve", 22),
+                    InsertStep("insertUserOther", "frank", 23)),
             }.ToJsonString(), "application/json"));
 
-        var body = await V3Http.AssertProblemAsync(response, 400, "bad_request");
+        var body = await TestHttp.AssertProblemAsync(response, 400, "bad_request");
         Assert.Equal(1, (int?)body["step"]);
         Assert.Equal(4, await CountUsersAsync(harness));
     }
@@ -251,16 +251,16 @@ public sealed class V3BatchTests
         using var harness = new AdapterHarness(services => services.AddSingleton<IJsonAdapterAuth, AllowAllAuth>());
         var read = new JsonObject
         {
-            ["name"] = "v3GetUser",
+            ["name"] = "getUser",
             ["params"] = new JsonObject { ["id"] = 1 },
         };
-        using var response = await V3Http.SendAsync(harness.Client, HttpMethod.Post, "/json_adapter",
-            content: V3Http.Content(new JsonObject
+        using var response = await TestHttp.SendAsync(harness.Client, HttpMethod.Post, "/json_adapter",
+            content: TestHttp.Content(new JsonObject
             {
-                ["batch"] = new JsonArray(InsertStep("v3InsertUser", "eve", 22), read),
+                ["batch"] = new JsonArray(InsertStep("insertUser", "eve", 22), read),
             }.ToJsonString(), "application/json"));
 
-        var body = await V3Http.AssertProblemAsync(response, 400, "bad_request");
+        var body = await TestHttp.AssertProblemAsync(response, 400, "bad_request");
         Assert.Equal(1, (int?)body["step"]);
         Assert.Equal(4, await CountUsersAsync(harness));
     }
@@ -269,19 +269,19 @@ public sealed class V3BatchTests
     public async Task StepDeniedByTheHookRefusesTheWholeBatch()
     {
         using var harness = new AdapterHarness(services =>
-            services.AddSingleton<IJsonAdapterAuth>(new DenyNamedAuth("v3UpdateUser")));
+            services.AddSingleton<IJsonAdapterAuth>(new DenyNamedAuth("updateUser")));
         var update = new JsonObject
         {
-            ["name"] = "v3UpdateUser",
+            ["name"] = "updateUser",
             ["params"] = new JsonObject { ["age"] = 41, ["id"] = 2 },
         };
-        using var response = await V3Http.SendAsync(harness.Client, HttpMethod.Post, "/json_adapter",
-            content: V3Http.Content(new JsonObject
+        using var response = await TestHttp.SendAsync(harness.Client, HttpMethod.Post, "/json_adapter",
+            content: TestHttp.Content(new JsonObject
             {
-                ["batch"] = new JsonArray(InsertStep("v3InsertUser", "eve", 22), update),
+                ["batch"] = new JsonArray(InsertStep("insertUser", "eve", 22), update),
             }.ToJsonString(), "application/json"));
 
-        var body = await V3Http.AssertProblemAsync(response, 403, "forbidden");
+        var body = await TestHttp.AssertProblemAsync(response, 403, "forbidden");
         Assert.Equal(1, (int?)body["step"]);
         Assert.Equal(4, await CountUsersAsync(harness));
     }
@@ -293,12 +293,12 @@ public sealed class V3BatchTests
         var steps = new JsonArray();
         for (var i = 0; i < 51; i++)
         {
-            steps.Add(InsertStep("v3InsertUser", "eve", 22));
+            steps.Add(InsertStep("insertUser", "eve", 22));
         }
-        using var response = await V3Http.SendAsync(harness.Client, HttpMethod.Post, "/json_adapter",
-            content: V3Http.Content(new JsonObject { ["batch"] = steps }.ToJsonString(), "application/json"));
+        using var response = await TestHttp.SendAsync(harness.Client, HttpMethod.Post, "/json_adapter",
+            content: TestHttp.Content(new JsonObject { ["batch"] = steps }.ToJsonString(), "application/json"));
 
-        var body = await V3Http.AssertProblemAsync(response, 400, "bad_request");
+        var body = await TestHttp.AssertProblemAsync(response, 400, "bad_request");
         Assert.Null(body["step"]);
     }
 
@@ -306,22 +306,22 @@ public sealed class V3BatchTests
     public async Task EmptyBatchIs400()
     {
         using var harness = new AdapterHarness(services => services.AddSingleton<IJsonAdapterAuth, AllowAllAuth>());
-        using var response = await V3Http.SendAsync(harness.Client, HttpMethod.Post, "/json_adapter",
-            content: V3Http.Content("""{"batch":[]}""", "application/json"));
-        await V3Http.AssertProblemAsync(response, 400, "bad_request");
+        using var response = await TestHttp.SendAsync(harness.Client, HttpMethod.Post, "/json_adapter",
+            content: TestHttp.Content("""{"batch":[]}""", "application/json"));
+        await TestHttp.AssertProblemAsync(response, 400, "bad_request");
     }
 
     [Fact]
     public async Task BatchBodyWithTopLevelNameIs400()
     {
         using var harness = new AdapterHarness(services => services.AddSingleton<IJsonAdapterAuth, AllowAllAuth>());
-        using var response = await V3Http.SendAsync(harness.Client, HttpMethod.Post, "/json_adapter",
-            content: V3Http.Content(new JsonObject
+        using var response = await TestHttp.SendAsync(harness.Client, HttpMethod.Post, "/json_adapter",
+            content: TestHttp.Content(new JsonObject
             {
-                ["name"] = "v3InsertUser",
-                ["batch"] = new JsonArray(InsertStep("v3InsertUser", "eve", 22)),
+                ["name"] = "insertUser",
+                ["batch"] = new JsonArray(InsertStep("insertUser", "eve", 22)),
             }.ToJsonString(), "application/json"));
-        await V3Http.AssertProblemAsync(response, 400, "bad_request");
+        await TestHttp.AssertProblemAsync(response, 400, "bad_request");
         Assert.Equal(4, await CountUsersAsync(harness));
     }
 
@@ -330,17 +330,17 @@ public sealed class V3BatchTests
     {
         using var harness = new AdapterHarness(services =>
             services.AddSingleton<IJsonAdapterAuth>(new ServerParamsAuth { Params = new() { ["userId"] = 2 } }));
-        var (status, body) = await V3Http.PostAsync(harness.Client, new JsonObject
+        var (status, body) = await TestHttp.PostAsync(harness.Client, new JsonObject
         {
             ["batch"] = new JsonArray(
                 new JsonObject
                 {
-                    ["name"] = "v3DeactivateUsers",
+                    ["name"] = "deactivateUsers",
                     ["params"] = new JsonObject { ["ids"] = new JsonArray(3) },
                 },
                 new JsonObject
                 {
-                    ["name"] = "v3RenameOwnUser",
+                    ["name"] = "renameOwnUser",
                     ["params"] = new JsonObject { ["name"] = "robert" },
                 }),
         });
@@ -360,16 +360,16 @@ public sealed class V3BatchTests
         using var harness = new AdapterHarness(services => services.AddSingleton<IJsonAdapterAuth, AllowAllAuth>());
         var incomplete = new JsonObject
         {
-            ["name"] = "v3InsertUser",
+            ["name"] = "insertUser",
             ["params"] = new JsonObject { ["name"] = "frank" },
         };
-        using var response = await V3Http.SendAsync(harness.Client, HttpMethod.Post, "/json_adapter",
-            content: V3Http.Content(new JsonObject
+        using var response = await TestHttp.SendAsync(harness.Client, HttpMethod.Post, "/json_adapter",
+            content: TestHttp.Content(new JsonObject
             {
-                ["batch"] = new JsonArray(InsertStep("v3InsertUser", "eve", 22), incomplete),
+                ["batch"] = new JsonArray(InsertStep("insertUser", "eve", 22), incomplete),
             }.ToJsonString(), "application/json"));
 
-        var body = await V3Http.AssertProblemAsync(response, 400, "bad_request");
+        var body = await TestHttp.AssertProblemAsync(response, 400, "bad_request");
         Assert.Equal(1, (int?)body["step"]);
         Assert.Equal(4, await CountUsersAsync(harness));
     }
@@ -378,9 +378,9 @@ public sealed class V3BatchTests
     public async Task BatchBodyWithAnUnexpectedFieldIs400()
     {
         using var harness = new AdapterHarness(services => services.AddSingleton<IJsonAdapterAuth, AllowAllAuth>());
-        using var response = await V3Http.SendAsync(harness.Client, HttpMethod.Post, "/json_adapter",
-            content: V3Http.Content("""{"batch":[],"filter":[]}""", "application/json"));
-        await V3Http.AssertProblemAsync(response, 400, "bad_request");
+        using var response = await TestHttp.SendAsync(harness.Client, HttpMethod.Post, "/json_adapter",
+            content: TestHttp.Content("""{"batch":[],"filter":[]}""", "application/json"));
+        await TestHttp.AssertProblemAsync(response, 400, "bad_request");
     }
 
     [Fact]
@@ -388,9 +388,9 @@ public sealed class V3BatchTests
     {
         // The $insertId object is only valid inside a batch.
         using var harness = new AdapterHarness(services => services.AddSingleton<IJsonAdapterAuth, AllowAllAuth>());
-        using var response = await V3Http.SendAsync(harness.Client, HttpMethod.Post, "/json_adapter",
-            content: V3Http.Content("""{"name":"v3UpdateUser","params":{"age":41,"id":{"$insertId":0}}}""", "application/json"));
-        var body = await V3Http.AssertProblemAsync(response, 400, "bad_request");
+        using var response = await TestHttp.SendAsync(harness.Client, HttpMethod.Post, "/json_adapter",
+            content: TestHttp.Content("""{"name":"updateUser","params":{"age":41,"id":{"$insertId":0}}}""", "application/json"));
+        var body = await TestHttp.AssertProblemAsync(response, 400, "bad_request");
         Assert.Null(body["step"]);
     }
 }

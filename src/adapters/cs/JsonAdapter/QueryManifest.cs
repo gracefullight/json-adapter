@@ -5,7 +5,7 @@ namespace JsonAdapter;
 
 /// <summary>
 /// Reads the shared query manifest (docs/backend-contract.md B.3.2): one
-/// neutral JSON file whose <c>queries</c> object holds the v3 definitions
+/// neutral JSON file whose <c>queries</c> object holds the query definitions
 /// every adapter can load. This is the single reading of the file, shared
 /// by the startup merge (<see cref="JsonAdapterOptions.LoadManifest"/>), the
 /// configuration check and the request path's duplicate refusal, so the
@@ -28,7 +28,7 @@ public static class QueryManifest
     /// cannot be read, is not JSON, or carries no <c>queries</c> object —
     /// the three "unparsable" cases of contract B.3.2.
     /// </summary>
-    public static Dictionary<string, JsonAdapterV3QueryOptions>? Load(string path)
+    public static Dictionary<string, JsonAdapterQueryOptions>? Load(string path)
     {
         try
         {
@@ -41,7 +41,7 @@ public static class QueryManifest
             {
                 return null;
             }
-            var result = new Dictionary<string, JsonAdapterV3QueryOptions>(StringComparer.Ordinal);
+            var result = new Dictionary<string, JsonAdapterQueryOptions>(StringComparer.Ordinal);
             foreach (var (name, node) in queries)
             {
                 result[name] = ReadQuery(node);
@@ -57,16 +57,16 @@ public static class QueryManifest
     /// <summary>True when <paramref name="name"/> is declared both inline and in the manifest (contract B.3.2).</summary>
     internal static bool IsDuplicate(
         HashSet<string>? inlineNames,
-        Dictionary<string, JsonAdapterV3QueryOptions>? manifestQueries,
+        Dictionary<string, JsonAdapterQueryOptions>? manifestQueries,
         string name) =>
         inlineNames is not null
         && manifestQueries is not null
         && inlineNames.Contains(name)
         && manifestQueries.ContainsKey(name);
 
-    private static JsonAdapterV3QueryOptions ReadQuery(JsonNode? node)
+    private static JsonAdapterQueryOptions ReadQuery(JsonNode? node)
     {
-        var queryDef = new JsonAdapterV3QueryOptions();
+        var queryDef = new JsonAdapterQueryOptions();
         if (node is not JsonObject obj)
         {
             // Not an object: every field reads as its absent default, so

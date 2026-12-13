@@ -1,4 +1,5 @@
 using JsonAdapter;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Options;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -13,19 +14,23 @@ builder.Services.AddSingleton<JaLogger>();
 
 var app = builder.Build();
 
-// The v3 configuration check (docs/backend-contract.md, Part B): every v3
-// query definition is validated at application start and each problem is
-// logged at error level, so a broken config is visible in the log before the
+// The configuration check (docs/backend-contract.md, Part B): every query
+// definition is validated at application start and each problem is logged
+// at error level, so a broken config is visible in the log before the
 // first request. The application keeps running either way: a valid query
 // keeps serving, and a broken one still answers its existing 500.
 {
     var startupOptions = app.Services.GetRequiredService<IOptionsMonitor<JsonAdapterOptions>>().CurrentValue;
-    // The shared query manifest (contract B.3.2) merges into V3.Queries
+    // Settings this adapter no longer reads (a leftover v3 block, or 2.x
+    // settings/query definitions) are collected from the raw section and
+    // reported by the same check, with the same logging.
+    startupOptions.LegacyConfigProblems = LegacyConfigCheck.Problems(builder.Configuration.GetSection(JsonAdapterOptions.SectionName));
+    // The shared query manifest (contract B.3.2) merges into Queries
     // before the check and the request path run; a broken manifest leaves
     // the inline queries serving and is reported by the check below.
     startupOptions.LoadManifest();
     var startupLog = app.Services.GetRequiredService<JaLogger>();
-    foreach (var problem in V3ConfigCheck.Check(startupOptions))
+    foreach (var problem in ConfigCheck.Check(startupOptions))
     {
         startupLog.ConfigProblem(startupOptions, problem);
     }
@@ -38,53 +43,25 @@ app.Map("/json_adapter", async (
     CancellationToken cancellationToken) =>
 {
     var config = options.CurrentValue;
-    // The hook is resolved here rather than as a handler parameter: an
-    // unregistered service-typed parameter would be body-bound into the
-    // interface and blow up before the delegate runs.
     var auth = http.RequestServices.GetService<IJsonAdapterAuth>();
     var method = http.Request.Method.ToUpperInvariant();
     var ip = http.Connection.RemoteIpAddress?.ToString();
 
-    // Protocol selection: an absent X-JA-Version selects v3, "3" also selects
-    // v3, "2" selects the legacy v2 behavior byte for byte; any other present
-    // value is a 400 problem. (An empty header value is dropped by the HTTP
-    // stack, so it is indistinguishable from an absent header.)
+    // Version selection: an absent X-JA-Version header, or "3", selects the
+    // one protocol; any other present value is a 400 problem. (An empty
+    // header value is dropped by the HTTP stack, so it is indistinguishable
+    // from an absent header.)
     var versionHeader = http.Request.Headers["X-JA-Version"];
     var version = versionHeader.Count == 0 ? "" : versionHeader.ToString();
-    if (version == "3" || version.Length == 0)
+    if (version.Length == 0 || version == "3")
     {
-        var v3 = new QueryEngineV3(config, auth, jaLog);
-        await (await v3.HandleAsync(http, method, cancellationToken)).WriteAsync(http, cancellationToken);
-        return;
-    }
-    if (version != "2")
-    {
-        var requestId = JaRequestId.ResolveFor(http);
-        jaLog.Event(config, ip, "refused: unsupported X-JA-Version", version, requestId);
-        await JaProblem.WriteAsync(http, 400, JaProblem.Body(400, "bad_request", $"X-JA-Version {version}", config.Debug), cancellationToken, requestId);
-        return;
-    }
-
-    try
-    {
-        var payload = method == "GET"
-            ? RequestPayload.FromQuery(http.Request.Query)
-            : await RequestPayload.FromJsonBodyAsync(http.Request, cancellationToken);
         var engine = new QueryEngine(config, auth, jaLog);
-        var (status, body) = await engine.HandleAsync(http, method, payload, cancellationToken);
-        await JaResponse.WriteAsync(http, status, body, cancellationToken);
+        await (await engine.HandleAsync(http, method, cancellationToken)).WriteAsync(http, cancellationToken);
+        return;
     }
-    catch (JaError e)
-    {
-        jaLog.Event(config, ip, "refused: " + e.ClientMessage, e.LogDetail);
-        await JaResponse.WriteAsync(http, e.Status, JaResponse.ErrorBody(config, e.ClientMessage, e.LogDetail), cancellationToken);
-    }
-    catch (Exception e)
-    {
-        var detail = e.GetType().Name + ": " + e.Message;
-        jaLog.Event(config, ip, "uncaught exception", detail);
-        await JaResponse.WriteAsync(http, 500, JaResponse.ErrorBody(config, "server error", detail), cancellationToken);
-    }
+    var requestId = JaRequestId.ResolveFor(http);
+    jaLog.Event(config, ip, "refused: unsupported X-JA-Version", version, requestId);
+    await JaProblem.WriteAsync(http, 400, JaProblem.Body(400, "bad_request", $"X-JA-Version {version}", config.Debug), cancellationToken, requestId);
 });
 
 app.Map("/upload", async (
@@ -100,21 +77,14 @@ app.Map("/upload", async (
 
     var versionHeader = http.Request.Headers["X-JA-Version"];
     var version = versionHeader.Count == 0 ? "" : versionHeader.ToString();
-    if (version == "3" || version.Length == 0)
+    if (version.Length == 0 || version == "3")
     {
-        await (await handler.HandleV3Async(http, cancellationToken)).WriteAsync(http, cancellationToken);
+        await (await handler.HandleAsync(http, cancellationToken)).WriteAsync(http, cancellationToken);
         return;
     }
-    if (version != "2")
-    {
-        var requestId = JaRequestId.ResolveFor(http);
-        jaLog.Event(config, ip, "refused: unsupported X-JA-Version", version, requestId);
-        await JaProblem.WriteAsync(http, 400, JaProblem.Body(400, "bad_request", $"X-JA-Version {version}", config.Debug), cancellationToken, requestId);
-        return;
-    }
-
-    var (status, body) = await handler.HandleAsync(http, cancellationToken);
-    await JaResponse.WriteAsync(http, status, body, cancellationToken);
+    var requestId = JaRequestId.ResolveFor(http);
+    jaLog.Event(config, ip, "refused: unsupported X-JA-Version", version, requestId);
+    await JaProblem.WriteAsync(http, 400, JaProblem.Body(400, "bad_request", $"X-JA-Version {version}", config.Debug), cancellationToken, requestId);
 });
 
 app.Run();

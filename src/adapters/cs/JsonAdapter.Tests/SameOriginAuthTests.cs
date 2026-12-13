@@ -1,3 +1,4 @@
+using System.Net.Http.Json;
 using System.Text.Json.Nodes;
 using JsonAdapter;
 using Microsoft.Extensions.DependencyInjection;
@@ -22,14 +23,32 @@ public sealed class SameOriginAuthTests
             services.Configure<JsonAdapterOptions>(options => options.Auth.AllowedOrigins.Add(Site));
         });
 
+    private static async Task<HttpResponseMessage> PostInsertAsync(AdapterHarness harness, string? origin = null, string? referer = null)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/json_adapter")
+        {
+            Content = JsonContent.Create(InsertUserPayload()),
+        };
+        if (origin is not null)
+        {
+            request.Headers.Add("Origin", origin);
+        }
+        if (referer is not null)
+        {
+            request.Headers.Add("Referer", referer);
+        }
+        return await harness.Client.SendAsync(request);
+    }
+
     [Fact]
     public async Task WriteFromTheAllowedOriginRuns()
     {
         using var harness = Harness();
-        var (status, body) = await TestHttp.SendAsync(harness.Client, HttpMethod.Post, InsertUserPayload(),
-            request => request.Headers.Add("Origin", Site));
-        Assert.Equal(200, status);
-        Assert.Equal(1, body["code"]!.GetValue<int>());
+        using var response = await PostInsertAsync(harness, origin: Site);
+        TestHttp.AssertSafetyHeaders(response);
+        Assert.Equal(200, (int)response.StatusCode);
+        var (_, body) = await TestHttp.ReadSuccessAsync(response);
+        Assert.Equal(1, body["affected"]!.GetValue<int>());
     }
 
     [Fact]
@@ -38,10 +57,8 @@ public sealed class SameOriginAuthTests
         using var harness = Harness();
         foreach (var origin in (string[])["https://your-site.example.evil.com", "https://evil.example", "http://your-site.example"])
         {
-            var (_, body) = await TestHttp.SendAsync(harness.Client, HttpMethod.Post, InsertUserPayload(),
-                request => request.Headers.Add("Origin", origin));
-            Assert.Equal(0, body["code"]!.GetValue<int>());
-            Assert.Equal("unauthorized", body["message"]!.GetValue<string>());
+            using var response = await PostInsertAsync(harness, origin: origin);
+            await TestHttp.AssertProblemAsync(response, 403, "forbidden");
         }
     }
 
@@ -49,39 +66,32 @@ public sealed class SameOriginAuthTests
     public async Task WriteFromTheAllowedOriginWithItsDefaultPortMatches()
     {
         using var harness = Harness();
-        var (status, body) = await TestHttp.SendAsync(harness.Client, HttpMethod.Post, InsertUserPayload(),
-            request => request.Headers.Add("Origin", Site + ":443"));
-        Assert.Equal(200, status);
-        Assert.Equal(1, body["code"]!.GetValue<int>());
+        using var response = await PostInsertAsync(harness, origin: Site + ":443");
+        Assert.Equal(200, (int)response.StatusCode);
     }
 
     [Fact]
     public async Task WriteFromANonDefaultPortIsRefused()
     {
         using var harness = Harness();
-        var (_, body) = await TestHttp.SendAsync(harness.Client, HttpMethod.Post, InsertUserPayload(),
-            request => request.Headers.Add("Origin", Site + ":8443"));
-        Assert.Equal(0, body["code"]!.GetValue<int>());
-        Assert.Equal("unauthorized", body["message"]!.GetValue<string>());
+        using var response = await PostInsertAsync(harness, origin: Site + ":8443");
+        await TestHttp.AssertProblemAsync(response, 403, "forbidden");
     }
 
     [Fact]
     public async Task WriteWithoutOriginOrRefererIsRefused()
     {
         using var harness = Harness();
-        var (_, body) = await TestHttp.SendAsync(harness.Client, HttpMethod.Post, InsertUserPayload());
-        Assert.Equal(0, body["code"]!.GetValue<int>());
-        Assert.Equal("unauthorized", body["message"]!.GetValue<string>());
+        using var response = await PostInsertAsync(harness);
+        await TestHttp.AssertProblemAsync(response, 403, "forbidden");
     }
 
     [Fact]
     public async Task WriteFromASiteRefererRuns()
     {
         using var harness = Harness();
-        var (status, body) = await TestHttp.SendAsync(harness.Client, HttpMethod.Post, InsertUserPayload(),
-            request => request.Headers.Add("Referer", Site + "/list?id=7"));
-        Assert.Equal(200, status);
-        Assert.Equal(1, body["code"]!.GetValue<int>());
+        using var response = await PostInsertAsync(harness, referer: Site + "/list?id=7");
+        Assert.Equal(200, (int)response.StatusCode);
     }
 
     [Fact]
@@ -90,10 +100,8 @@ public sealed class SameOriginAuthTests
         using var harness = Harness();
         foreach (var referer in (string[])["https://your-site.example.evil.com/list", "https://evil.example/"])
         {
-            var (_, body) = await TestHttp.SendAsync(harness.Client, HttpMethod.Post, InsertUserPayload(),
-                request => request.Headers.Add("Referer", referer));
-            Assert.Equal(0, body["code"]!.GetValue<int>());
-            Assert.Equal("unauthorized", body["message"]!.GetValue<string>());
+            using var response = await PostInsertAsync(harness, referer: referer);
+            await TestHttp.AssertProblemAsync(response, 403, "forbidden");
         }
     }
 
@@ -101,16 +109,14 @@ public sealed class SameOriginAuthTests
     public async Task ReadIsNotHeldToAnOrigin()
     {
         using var harness = Harness();
-        var (status, body) = await TestHttp.GetAsync(harness.Client, ("ja_type", "getDBFunc"), ("ja_name", "listUsers"));
+        var (status, body) = await TestHttp.GetAsync(harness.Client, ("name", "listUsers"));
         Assert.Equal(200, status);
-        Assert.Equal(1, body["code"]!.GetValue<int>());
-        Assert.Equal(4, AdapterTests.Count(body));
+        Assert.Equal(4, ((JsonArray)body["data"]!).Count);
     }
 
     private static JsonObject InsertUserPayload() => new()
     {
-        ["ja_type"] = "setDBFunc",
-        ["ja_name"] = "insertUser",
-        ["ja_param"] = new JsonArray("csrf", 1),
+        ["name"] = "insertUser",
+        ["params"] = new JsonObject { ["name"] = "csrf", ["age"] = 1 },
     };
 }

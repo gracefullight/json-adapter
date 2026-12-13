@@ -1,31 +1,46 @@
+using System.Text.Json;
+
 namespace JsonAdapter;
 
 /// <summary>
-/// The JSON every endpoint answers with: the error body of the contract
-/// (code 0, short generic message; debug adds detail in development) and a
-/// writer that sets the headers every response carries.
+/// An endpoint answer: success JSON written as application/json, or
+/// RFC 9457 problem details written as application/problem+json
+/// (see <see cref="JaProblem"/>).
 /// </summary>
-public static class JaResponse
+public sealed record JaResponse(int Status, Dictionary<string, object?> Body, bool IsProblem)
 {
-    public static Dictionary<string, object?> ErrorBody(JsonAdapterOptions config, string message, string detail = "")
-    {
-        var body = new Dictionary<string, object?>
-        {
-            ["code"] = 0,
-            ["message"] = message,
-        };
-        if (config.Debug && detail.Length > 0)
-        {
-            body["detail"] = detail;
-        }
-        return body;
-    }
+    /// <summary>
+    /// Idempotency replays (contract B.2.4) carry this header: the stored
+    /// body is answered without running the write again.
+    /// </summary>
+    public bool Replayed { get; init; }
 
-    public static async Task WriteAsync(HttpContext http, int status, object body, CancellationToken cancellationToken)
+    /// <summary>
+    /// The request id of this request (contract B.8), answered as the
+    /// X-Request-Id response header on success, problem and replay alike.
+    /// </summary>
+    public string? RequestId { get; init; }
+
+    /// <summary>Writes the response with the safety headers every response carries.</summary>
+    public async Task WriteAsync(HttpContext http, CancellationToken cancellationToken)
     {
-        http.Response.StatusCode = status;
+        if (IsProblem)
+        {
+            await JaProblem.WriteAsync(http, Status, Body, cancellationToken, RequestId);
+            return;
+        }
+        if (!string.IsNullOrEmpty(RequestId))
+        {
+            http.Response.Headers["X-Request-Id"] = RequestId;
+        }
+        if (Replayed)
+        {
+            http.Response.Headers["Idempotency-Replayed"] = "true";
+        }
+        http.Response.StatusCode = Status;
         http.Response.Headers["X-Content-Type-Options"] = "nosniff";
         http.Response.Headers.CacheControl = "no-store";
-        await http.Response.WriteAsJsonAsync(body, cancellationToken);
+        http.Response.ContentType = "application/json; charset=utf-8";
+        await http.Response.WriteAsync(JsonSerializer.Serialize(Body), cancellationToken);
     }
 }

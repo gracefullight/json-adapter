@@ -3,19 +3,19 @@ using System.Text.RegularExpressions;
 namespace JsonAdapter;
 
 /// <summary>
-/// The v3 configuration check (docs/backend-contract.md Part B, "configuration
-/// check"): validates every v3 query definition ahead of requests and returns
+/// The configuration check (docs/backend-contract.md Part B, "configuration
+/// check"): validates every query definition ahead of requests and returns
 /// the complete list of problems — one plain sentence per problem, prefixed
 /// with the query name — instead of reporting the first failure at request
-/// time. The request path is unchanged: QueryEngineV3 keeps refusing the same
+/// time. The request path is unchanged: QueryEngine keeps refusing the same
 /// broken query with the same 500; this routine only reports the same problems
 /// earlier (logged at application start, never fatal).
 ///
 /// The helpers here are the single reading of the placeholder tokens, the
 /// column identifier pattern and the idempotency table identifier pattern;
-/// QueryEngineV3 calls them too, so the two cannot drift.
+/// QueryEngine calls them too, so the two cannot drift.
 /// </summary>
-public static partial class V3ConfigCheck
+public static partial class ConfigCheck
 {
     /// <summary>
     /// The :name tokens of a statement. A double colon is a cast, not a
@@ -79,7 +79,7 @@ public static partial class V3ConfigCheck
     /// BETWEEN/IN splits ja_f0a/ja_f0b/ja_f0_0), the paging bindings
     /// (ja_limit, ja_offset) and the array-expansion bindings (ja_a1_0, …).
     /// Binding by that name would silently overwrite the generated value, so
-    /// the check reports it instead — the same ja_f prefix QueryEngineV3
+    /// the check reports it instead — the same ja_f prefix QueryEngine
     /// refuses when a filtered read carries one, and the paging bindings it
     /// adds under those two exact names.
     /// </summary>
@@ -89,7 +89,7 @@ public static partial class V3ConfigCheck
         || Regex.IsMatch(name, @"^ja_k\d+_\d+$");
 
     /// <summary>
-    /// True when a name collides with a filter binding QueryEngineV3.BuildFilters
+    /// True when a name collides with a filter binding QueryEngine.BuildFilters
     /// generates (ja_f&lt;digits&gt;, plus BETWEEN/IN splits ja_f0a/ja_f0b/ja_f0_0
     /// in the shared families). This is the request path's refusal only: it
     /// stays no wider than the ja_f guard the branch always had (narrowed to
@@ -106,12 +106,13 @@ public static partial class V3ConfigCheck
     /// filter column identifier, none repeated, order asc|desc. The columns
     /// must be NOT NULL and together identify a row uniquely (end with a
     /// unique key) — a schema requirement documented wherever a keyset is
-    /// declared. QueryEngineV3.KeysetColumns applies the same rules at
+    /// declared. QueryEngine.KeysetColumns applies the same rules at
     /// request time, so the two cannot drift.
     /// </summary>
-    internal static List<string> KeysetProblems(JsonAdapterV3QueryOptions queryDef)
+    internal static List<string> KeysetProblems(JsonAdapterQueryOptions queryDef)
     {
         var problems = new List<string>();
+
         if (queryDef.Keyset is null)
         {
             return problems;
@@ -148,7 +149,7 @@ public static partial class V3ConfigCheck
     }
 
     /// <summary>
-    /// The complete list of v3 configuration problems: one plain sentence
+    /// The complete list of configuration problems: one plain sentence
     /// each, prefixed with the query name (<c>name: sentence</c>); connection
     /// problems name the connection instead (<c>connection name: …</c>); the
     /// paging dialect problem carries no prefix. An empty list means the
@@ -158,20 +159,26 @@ public static partial class V3ConfigCheck
     {
         var problems = new List<string>();
 
+        // Settings of the old shapes this adapter no longer reads (a
+        // leftover v3 block, or 2.x settings/query definitions), collected
+        // from the raw section at startup: reported here, in plain words,
+        // through the same reporting as every other problem.
+        problems.AddRange(config.LegacyConfigProblems);
+
         // The shared query manifest (contract B.3.2): a missing or
         // unparsable manifest is reported (inline queries are still checked
         // and still serve); a name declared in both places is reported once
         // here and skipped in the per-query loop below by keeping the
         // inline definition there, so it is not double-reported.
-        if (config.V3.ManifestBroken)
+        if (config.ManifestBroken)
         {
-            problems.Add($"the configured query manifest ({config.V3.Manifest}) could not be read or parsed.");
+            problems.Add($"the configured query manifest ({config.Manifest}) could not be read or parsed.");
         }
-        if (config.V3.ManifestQueries is not null)
+        if (config.ManifestQueries is not null)
         {
-            foreach (var name in config.V3.ManifestQueries.Keys)
+            foreach (var name in config.ManifestQueries.Keys)
             {
-                if (config.V3.IsManifestDuplicate(name))
+                if (config.IsManifestDuplicate(name))
                 {
                     problems.Add($"{name}: the query is declared both inline and in the query manifest.");
                 }
@@ -182,7 +189,7 @@ public static partial class V3ConfigCheck
         // schema-qualified identifier (the rule IdempotencyTableFor applies
         // at request time); an unset one is fine (keyed writes then refuse
         // 400).
-        foreach (var (connectionName, connection) in config.V3.Connections)
+        foreach (var (connectionName, connection) in config.Connections)
         {
             var table = connection.IdempotencyTable;
             if (!string.IsNullOrEmpty(table) && !IdempotencyTableValid(table))
@@ -202,7 +209,7 @@ public static partial class V3ConfigCheck
             {
                 problems.Add("the configured uploads tracking table name is not a valid identifier.");
             }
-            if (string.IsNullOrEmpty(tracking.Connection) || !config.V3.Connections.ContainsKey(tracking.Connection))
+            if (string.IsNullOrEmpty(tracking.Connection) || !config.Connections.ContainsKey(tracking.Connection))
             {
                 problems.Add("the uploads tracking connection it names does not exist.");
             }
@@ -215,7 +222,7 @@ public static partial class V3ConfigCheck
         // The paging dialect (.NET Paging.Dialect, Classic ASP
         // paging.dialect) must name a known dialect; adapters without the
         // setting page with LIMIT/OFFSET only. An unknown value falls back
-        // to LIMIT at request time (V3PortabilityTests), so this only
+        // to LIMIT at request time (PortabilityTests), so this only
         // reports it.
         var dialect = (config.Paging.Dialect ?? "").Trim().ToLowerInvariant();
         if (dialect.Length > 0 && dialect is not ("limit" or "offset_fetch"))
@@ -226,12 +233,12 @@ public static partial class V3ConfigCheck
         // Query time limits (contract B.3.1): the adapter-wide default and
         // every per-query Timeout must be positive integers in whole
         // seconds when set. Unset means no limit.
-        if (config.V3.QueryTimeout is <= 0)
+        if (config.QueryTimeout is <= 0)
         {
-            problems.Add("the configured default query timeout (V3.QueryTimeout) must be a positive integer in whole seconds.");
+            problems.Add("the configured default query timeout (QueryTimeout) must be a positive integer in whole seconds.");
         }
 
-        foreach (var (name, queryDef) in config.V3.Queries)
+        foreach (var (name, queryDef) in config.Queries)
         {
             if (queryDef.Timeout is <= 0)
             {
@@ -249,7 +256,7 @@ public static partial class V3ConfigCheck
                 problems.Add($"{name}: sql is missing or empty.");
             }
             var connection = queryDef.Connection ?? "";
-            if (connection.Length == 0 || !config.V3.Connections.ContainsKey(connection))
+            if (connection.Length == 0 || !config.Connections.ContainsKey(connection))
             {
                 problems.Add($"{name}: the connection it names does not exist.");
             }

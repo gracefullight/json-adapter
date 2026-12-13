@@ -4,12 +4,12 @@ using System.Text.RegularExpressions;
 namespace JsonAdapter;
 
 /// <summary>
-/// The request id of a v3 request (contract B.8): the client-supplied
+/// The request id of a request (contract B.8): the client-supplied
 /// X-Request-Id header verbatim when it is 1 to 64 characters from
 /// A-Z a-z 0-9 . _ -, otherwise a generated random id (32 lowercase hex
 /// characters from RandomNumberGenerator). The same id rides the response
-/// header of every v3 response, every log line for the request and the
-/// auth hook context; bodies never carry it and v2 is untouched.
+/// header of every response, every log line for the request and the
+/// auth hook context; bodies never carry it.
 /// </summary>
 public static partial class JaRequestId
 {

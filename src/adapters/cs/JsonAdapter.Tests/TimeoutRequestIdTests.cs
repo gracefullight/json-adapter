@@ -9,13 +9,13 @@ namespace JsonAdapter.Tests;
 /// <summary>
 /// Query time limits (contract B.3.1) and request ids (contract B.8) for
 /// .NET. The limit is applied as DbCommand.CommandTimeout (a property the
-/// engines set in QueryEngineV3.Prepare); SQLite has no wall-clock wait
+/// engines set in QueryEngine.Prepare); SQLite has no wall-clock wait
 /// without a slow database, so the timeout classification is pinned with
 /// fake provider exceptions — a test-side double, never a production seam —
 /// and a real configured limit is proved harmless on SQLite. The request
 /// id is exercised end to end through the test host.
 /// </summary>
-public sealed class V3TimeoutRequestIdTests
+public sealed class TimeoutRequestIdTests
 {
     /// <summary>A fake provider timeout: the type name alone classifies it.</summary>
     private sealed class QueryTimeoutExpiredException(string message) : Exception(message);
@@ -53,18 +53,18 @@ public sealed class V3TimeoutRequestIdTests
     [Fact]
     public void TimeoutClassificationMatchesProviderTimeouts()
     {
-        Assert.True(QueryEngineV3.IsTimeoutError(new QueryTimeoutExpiredException("expired")));
-        Assert.True(QueryEngineV3.IsTimeoutError(new FakeMySqlException("interrupted")));
-        Assert.True(QueryEngineV3.IsTimeoutError(new InvalidOperationException("outer", new QueryTimeoutExpiredException("inner"))));
-        Assert.False(QueryEngineV3.IsTimeoutError(new InvalidOperationException("ordinary failure")));
-        Assert.False(QueryEngineV3.IsTimeoutError(new Exception("3024 mentioned in text only")));
+        Assert.True(QueryEngine.IsTimeoutError(new QueryTimeoutExpiredException("expired")));
+        Assert.True(QueryEngine.IsTimeoutError(new FakeMySqlException("interrupted")));
+        Assert.True(QueryEngine.IsTimeoutError(new InvalidOperationException("outer", new QueryTimeoutExpiredException("inner"))));
+        Assert.False(QueryEngine.IsTimeoutError(new InvalidOperationException("ordinary failure")));
+        Assert.False(QueryEngine.IsTimeoutError(new Exception("3024 mentioned in text only")));
         // SqlClient timeout number -2.
-        Assert.True(QueryEngineV3.IsTimeoutError(new FakeSqlTimeoutException("timeout expired")));
+        Assert.True(QueryEngine.IsTimeoutError(new FakeSqlTimeoutException("timeout expired")));
         // A wrapped TimeoutException (Npgsql's shape).
-        Assert.True(QueryEngineV3.IsTimeoutError(new InvalidOperationException("command failed", new TimeoutException("timeout"))));
-        Assert.True(QueryEngineV3.IsTimeoutError(new TimeoutException("direct")));
+        Assert.True(QueryEngine.IsTimeoutError(new InvalidOperationException("command failed", new TimeoutException("timeout"))));
+        Assert.True(QueryEngine.IsTimeoutError(new TimeoutException("direct")));
         // SQL Server error 105 is a syntax error, never a timeout.
-        Assert.False(QueryEngineV3.IsTimeoutError(new FakeSql105Exception("Unclosed quotation mark after the character string ''.")));
+        Assert.False(QueryEngine.IsTimeoutError(new FakeSql105Exception("Unclosed quotation mark after the character string ''.")));
     }
 
     [Fact]
@@ -85,15 +85,15 @@ public sealed class V3TimeoutRequestIdTests
     {
         using var harness = new AdapterHarness();
         using var request = new HttpRequestMessage(HttpMethod.Get,
-            "/json_adapter?" + TestHttp.Query(("name", "v3GetUser"), ("params", """{"id":2}""")));
+            "/json_adapter?" + TestHttp.Query(("name", "getUser"), ("params", """{"id":2}""")));
         request.Headers.Add("X-Request-Id", "cs-req-1");
         using var response = await harness.Client.SendAsync(request);
         Assert.Equal(200, (int)response.StatusCode);
         Assert.True(response.Headers.TryGetValues("X-Request-Id", out var echoed));
         Assert.Equal("cs-req-1", echoed.First());
 
-        using var generated = await V3Http.SendAsync(harness.Client, HttpMethod.Get,
-            "/json_adapter?" + TestHttp.Query(("name", "v3GetUser"), ("params", """{"id":2}""")));
+        using var generated = await TestHttp.SendAsync(harness.Client, HttpMethod.Get,
+            "/json_adapter?" + TestHttp.Query(("name", "getUser"), ("params", """{"id":2}""")));
         Assert.True(generated.Headers.TryGetValues("X-Request-Id", out var made));
         Assert.Matches("^[0-9a-f]{32}$", made.First());
     }
@@ -112,22 +112,12 @@ public sealed class V3TimeoutRequestIdTests
     }
 
     [Fact]
-    public async Task V2ResponsesCarryNoRequestId()
-    {
-        using var harness = new AdapterHarness();
-        using var response = await V3Http.SendAsync(harness.Client, HttpMethod.Get,
-            "/json_adapter?" + TestHttp.Query(("ja_host", "main"), ("ja_type", "getDBFunc"), ("ja_name", "getUser"), ("ja_param[]", "2")),
-            version: "2");
-        Assert.False(response.Headers.Contains("X-Request-Id"));
-    }
-
-    [Fact]
     public async Task RequestIdReachesAuthContext()
     {
-        using var harness = new AdapterHarness(services => services.AddSingleton<IJsonAdapterAuth>(_ => new V3ResultAuth { Result = JsonAdapterAuthResult.Allow }));
-        var auth = (V3ResultAuth)harness.Factory.Services.GetRequiredService<IJsonAdapterAuth>();
+        using var harness = new AdapterHarness(services => services.AddSingleton<IJsonAdapterAuth>(_ => new ResultAuth { Result = JsonAdapterAuthResult.Allow }));
+        var auth = (ResultAuth)harness.Factory.Services.GetRequiredService<IJsonAdapterAuth>();
         using var request = new HttpRequestMessage(HttpMethod.Get,
-            "/json_adapter?" + TestHttp.Query(("name", "v3GetUser"), ("params", """{"id":2}""")));
+            "/json_adapter?" + TestHttp.Query(("name", "getUser"), ("params", """{"id":2}""")));
         request.Headers.Add("X-Request-Id", "ctx-req-9");
         using var response = await harness.Client.SendAsync(request);
         Assert.Equal(200, (int)response.StatusCode);
@@ -144,11 +134,11 @@ public sealed class V3TimeoutRequestIdTests
         // a generous configured limit changes nothing for a fast query.
         var extra = new Dictionary<string, string?>
         {
-            ["JsonAdapter:V3:Queries:v3GetUser:Timeout"] = "30",
-            ["JsonAdapter:V3:QueryTimeout"] = "30",
+            ["JsonAdapter:Queries:getUser:Timeout"] = "30",
+            ["JsonAdapter:QueryTimeout"] = "30",
         };
         using var harness = new AdapterHarness(extraConfig: extra);
-        var (status, body) = await V3Http.GetAsync(harness.Client, ("name", "v3GetUser"), ("params", """{"id":2}"""));
+        var (status, body) = await TestHttp.GetAsync(harness.Client, ("name", "getUser"), ("params", """{"id":2}"""));
         Assert.Equal(200, status);
         Assert.Equal("bob", (string?)body["data"]![0]!["name"]);
     }

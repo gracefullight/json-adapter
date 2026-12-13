@@ -8,7 +8,7 @@ namespace JsonAdapter.Tests;
 
 /// <summary>
 /// Loads a docs/openapi*.yaml description and validates real adapter bodies
-/// against it, shared by the v2 and v3 conformance suites. The spec keeps its
+/// against it, shared by the conformance suites. The spec keeps its
 /// schemas under #/components/schemas; the validator sees an extracted schema
 /// on its own, so references are resolved in here first.
 /// </summary>

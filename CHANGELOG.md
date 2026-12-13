@@ -7,6 +7,56 @@
 * The legacy v2 protocol in the PHP adapter: a request with
   `X-JA-Version: 2` (or any other present value besides `3`) is now refused
   with `400 bad_request`, and the v2 query and upload paths are deleted.
+* .NET adapter (`src/adapters/cs/`): the legacy 2.x protocol is removed.
+  A request with no `X-JA-Version` header, or with `X-JA-Version: 3`, is
+  served by the one remaining protocol exactly as before; any other present
+  value, including `2`, is refused with `400 bad_request`. The v2 engine,
+  `ja_type`/`ja_param`/`ja_filter`/`ja_host` parsing, the v2
+  `{ "code": ... }` envelopes, v2 custom queries, the v2 upload flow and
+  v2-only handling of PUT/DELETE are deleted, together with their tests.
+  HTTP methods that only v2 accepted now get the remaining protocol's
+  answer (`405 wrong_method` on the query endpoint).
+
+### Changed
+
+* .NET adapter configuration moved to the top level: there is one
+  configuration and no `V3` section or option class. Every setting that
+  lived inside the old `"V3"` block (`Connections` with each connection's
+  `IdempotencyTable`, `Queries`, `Manifest`, `QueryTimeout`) now sits
+  directly under `JsonAdapter`, keeping its key name; `Queries` now means
+  the current query definitions. The 2.x settings (`DefaultHost`, the
+  `Hosts` section and its 2.x query definitions) are deleted and no longer
+  read. The configuration check that runs at start now also reports, in
+  plain words through the same error-level logging, a leftover v3 block
+  ("the v3 block is no longer read: move its contents to the top level")
+  and recognisable 2.x settings or query definitions ("2.x settings are
+  no longer supported: <which>").
+
+Upgrade note for the .NET adapter: move an existing configuration by
+deleting the `"V3"` wrapper and lifting its contents (`Connections`,
+`Queries`, `Manifest`, `QueryTimeout`) to the top level of `JsonAdapter`,
+keeping their key names, and deleting `DefaultHost` and the whole `Hosts`
+section; the old shapes are not read (no alias, no fallback, no merge).
+Deployed 2.x pages must move to the promise API before the server is
+upgraded, or stay on 3.3.0, because `X-JA-Version: 2` requests are refused
+with `400 bad_request` after the upgrade.
+
+Sites that implement `IJsonAdapterAuth` must change their hook: the old
+`Task<bool> AuthorizeAsync(...)`, `AuthorizeV3Async(...)` and
+`AuthorizeV3OutcomeAsync(...)` methods are replaced by the single
+`Task<JsonAdapterAuthOutcome> AuthorizeOutcomeAsync(JsonAdapterAuthContext context, CancellationToken cancellationToken = default)`.
+The one-line change is to rename the hook method to
+`AuthorizeOutcomeAsync` and return a `JsonAdapterAuthOutcome` (for a
+boolean hook: `new JsonAdapterAuthOutcome { Result = allowed ? JsonAdapterAuthResult.Allow : JsonAdapterAuthResult.Deny }`);
+`JsonAdapterAuthContext.Operation` is now always set. Other public types
+were renamed likewise — `JsonAdapterV3QueryOptions` ->
+`JsonAdapterQueryOptions`, `JsonAdapterV3Options` deleted (its members now
+sit on `JsonAdapterOptions`), the 2.x `JsonAdapterHostOptions` deleted,
+`QueryEngineV3` -> `QueryEngine`, `V3ConfigCheck` -> `ConfigCheck`,
+`JaV3Response` -> `JaResponse`. The .NET adapter README's "Sites that
+implement `IJsonAdapterAuth` or reference adapter types" section shows the
+old and new signatures side by side.
+
 
 * The legacy v2 protocol in the JSP adapter (`src/adapters/jsp/`): the v2
   engine, the `ja_type`/`ja_param`/`ja_filter`/`ja_host` request shape, the
