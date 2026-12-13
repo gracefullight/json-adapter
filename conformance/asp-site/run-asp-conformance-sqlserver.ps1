@@ -215,22 +215,27 @@ function Write-LocalDbDiagnostics {
 }
 
 function Test-EnginePresent {
-    # True only when a LocalDB engine binary (sqlservr.exe) exists beside
-    # ANY SqlLocalDB.exe copy under the SQL Server roots. The runner
-    # image ships SqlLocalDB.exe alone (Tools\Binn, 2 files, no registry
-    # keys): its start spawns nothing and every connection is refused,
-    # which runs 2-11 proved. Presence of sqlservr.exe is the install
-    # signal; where it is missing the pinned Express install below runs.
+    # True only when a LocalDB engine binary (sqlservr.exe) exists under
+    # the SQL Server roots at all. The runner image ships SqlLocalDB.exe
+    # alone (Tools\Binn, 2 files, no registry keys): its start spawns
+    # nothing and every connection is refused, which runs 2-11 proved.
+    # The engine-presence signal must NOT be narrowed to LocalDB paths:
+    # a named-instance Express engine (MSSQLSERVER\Binn\sqlservr.exe)
+    # also proves an engine exists, and such an engine makes an install
+    # unnecessary only after a connection probe against it — so this
+    # gate reports every sqlservr.exe found, and the caller decides.
     $roots = @(
         (Join-Path $env:ProgramFiles 'Microsoft SQL Server'),
         (Join-Path ${env:ProgramFiles(x86)} 'Microsoft SQL Server')
     )
     foreach ($root in $roots) {
         if (-not (Test-Path $root)) { continue }
-        $engine = Get-ChildItem $root -Recurse -Filter 'sqlservr.exe' -ErrorAction SilentlyContinue |
-            Where-Object { $_.FullName -match 'LocalDB' } |
-            Select-Object -First 1 -ExpandProperty FullName
-        if ($engine) { return $true }
+        $engines = @(Get-ChildItem $root -Recurse -Filter 'sqlservr.exe' -ErrorAction SilentlyContinue |
+            Select-Object -ExpandProperty FullName)
+        foreach ($enginePath in $engines) {
+            Write-Host "engine binary present: $enginePath"
+        }
+        if ($engines) { return $true }
     }
     return $false
 }
