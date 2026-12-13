@@ -1023,7 +1023,7 @@ tracking_sources = (
     os.path.join(REPO_ROOT, "src", "adapters", "php", "src", "upload_handler.php"),
     os.path.join(REPO_ROOT, "src", "adapters", "php", "src", "query_v3.php"),
     os.path.join(REPO_ROOT, "src", "adapters", "cs", "JsonAdapter", "UploadHandler.cs"),
-    os.path.join(REPO_ROOT, "src", "adapters", "cs", "JsonAdapter", "QueryEngineV3.cs"),
+    os.path.join(REPO_ROOT, "src", "adapters", "cs", "JsonAdapter", "QueryEngine.cs"),
     os.path.join(REPO_ROOT, "src", "adapters", "jsp", "src", "main", "java", "com", "jsonadapter", "UploadHandler.java"),
     os.path.join(REPO_ROOT, "src", "adapters", "jsp", "src", "main", "java", "com", "jsonadapter", "UploadTracking.java"),
     os.path.join(REPO_ROOT, "src", "adapters", "asp", "inc", "ja_upload_v3.asp"),

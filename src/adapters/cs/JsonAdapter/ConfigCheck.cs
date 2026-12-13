@@ -113,11 +113,6 @@ public static partial class ConfigCheck
     {
         var problems = new List<string>();
 
-        // Settings of the old shapes this adapter no longer reads (a
-        // leftover v3 block, or 2.x settings/query definitions), collected
-        // from the raw section at startup: reported here, in plain words,
-        // through the same reporting as every other problem.
-        problems.AddRange(config.LegacyConfigProblems);
         if (queryDef.Keyset is null)
         {
             return problems;
@@ -163,6 +158,12 @@ public static partial class ConfigCheck
     public static List<string> Check(JsonAdapterOptions config)
     {
         var problems = new List<string>();
+
+        // Settings of the old shapes this adapter no longer reads (a
+        // leftover v3 block, or 2.x settings/query definitions), collected
+        // from the raw section at startup: reported here, in plain words,
+        // through the same reporting as every other problem.
+        problems.AddRange(config.LegacyConfigProblems);
 
         // The shared query manifest (contract B.3.2): a missing or
         // unparsable manifest is reported (inline queries are still checked
