@@ -273,26 +273,39 @@ function Invoke-ExpressInstall {
     $mediaSetup = Join-Path $mediaDir 'setup.exe'
     if (-not (Test-Path $mediaSetup)) {
         Write-Host "downloading Express media (bootstrapper /ACTION=Download)..."
-        & $bootExe /quiet /ACTION=Download "/MEDIAPATH=`"$mediaDir`"" /MEDIATYPE=Core /Language=EN
-        Write-Host "media download exit: $LASTEXITCODE"
+        # The bootstrapper is a GUI-subsystem stub that forks and returns
+        # 0 immediately in headless runs; capture its stdout/stderr via
+        # Start-Process (a direct & call loses both) and keep its exits.
+        $bootOutFile = Join-Path $downloadDir 'bootstrapper-download.out.txt'
+        $bootErrFile = Join-Path $downloadDir 'bootstrapper-download.err.txt'
+        $bootArgs = '/quiet /ACTION=Download /MEDIAPATH="' + $mediaDir + '" /MEDIATYPE=Core /Language=EN'
+        Write-Host "bootstrapper args: $bootArgs"
+        $bootProc = Start-Process -FilePath $bootExe -ArgumentList $bootArgs `
+            -RedirectStandardOutput $bootOutFile -RedirectStandardError $bootErrFile `
+            -NoNewWindow -PassThru -Wait
+        Write-Host "media download exit: $($bootProc.ExitCode)"
+        foreach ($capFile in @($bootOutFile, $bootErrFile)) {
+            if (Test-Path $capFile) {
+                $capText = Get-Content $capFile -Raw -ErrorAction SilentlyContinue
+                if ($capText) { Write-Host "--- $capFile ---`n$capText" }
+            }
+        }
         if (-not (Test-Path $mediaSetup)) {
-            # The bootstrapper logs under %TEMP%\SQLServer2022*; surface
-            # the newest lines so a silent no-op download is diagnosable.
             $bootLogs = @()
             foreach ($searchRoot in @($env:TEMP, $env:RUNNER_TEMP, (Join-Path $env:ProgramData 'Microsoft\SqlServer'))) {
                 if (-not $searchRoot) { continue }
                 $bootLogs += Get-ChildItem $searchRoot -Recurse -Filter '*.log' -ErrorAction SilentlyContinue |
-                    Where-Object { $_.FullName -match 'SQLServer|SqlLocalDB|SQLEXPR|setup' } |
+                    Where-Object { $_.FullName -match 'SQLServer|SqlLocalDB|SQLEXPR|setup|wmsetup' } |
                     Sort-Object LastWriteTime -Descending | Select-Object -First 3
             }
             $bootLogs = @($bootLogs | Sort-Object LastWriteTime -Descending | Select-Object -First 3)
             foreach ($blog in $bootLogs) {
                 Write-Host "--- tail of $($blog.FullName) ---"
-                Get-Content $blog.FullName -Tail 25 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_ }
+                Get-Content $blog.FullName -Tail 60 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_ }
             }
             Write-Host "media dir contents:"
             Get-ChildItem $mediaDir -Recurse -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  $($_.FullName) ($($_.Length) bytes)" }
-            throw "Express media download produced no setup.exe under $mediaDir; see the bootstrapper log tail above"
+            throw "Express media download produced no setup.exe under $mediaDir; see the bootstrapper output above"
         }
     }
     $setupExe = Get-ChildItem $mediaDir -Recurse -Filter 'setup.exe' -ErrorAction SilentlyContinue |
