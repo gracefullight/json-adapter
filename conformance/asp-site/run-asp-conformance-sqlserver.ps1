@@ -278,7 +278,7 @@ function Invoke-ExpressInstall {
         # Start-Process (a direct & call loses both) and keep its exits.
         $bootOutFile = Join-Path $downloadDir 'bootstrapper-download.out.txt'
         $bootErrFile = Join-Path $downloadDir 'bootstrapper-download.err.txt'
-        $bootArgs = '/quiet /ACTION=Download /MEDIAPATH="' + $mediaDir + '" /MEDIATYPE=Core /Language=EN'
+        $bootArgs = '/quiet /ACTION=Download /MEDIAPATH="' + $mediaDir + '" /MEDIATYPE=Core /Language=en-US'
         Write-Host "bootstrapper args: $bootArgs"
         $bootProc = Start-Process -FilePath $bootExe -ArgumentList $bootArgs `
             -RedirectStandardOutput $bootOutFile -RedirectStandardError $bootErrFile `
