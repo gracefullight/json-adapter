@@ -4,6 +4,14 @@
 
 ### Removed
 
+* The shared documents now describe one protocol: `docs/backend-contract.md`
+  carries Part B only (its `B.x.y` numbering is kept for the stable
+  "contract B.x.y" references in adapter code), and `docs/openapi.yaml` is
+  the one OpenAPI description — the schemas and components it carries no
+  longer have `V3` prefixes, and the separate v2 document is deleted.
+* The legacy jQuery 1.2 build at the repository root (`json_adapter.js`) is
+  deleted and no longer ships in the npm package.
+
 * The legacy v2 protocol in the PHP adapter: a request with
   `X-JA-Version: 2` (or any other present value besides `3`) is now refused
   with `400 bad_request`, and the v2 query and upload paths are deleted.
@@ -17,7 +25,28 @@
   HTTP methods that only v2 accepted now get the remaining protocol's
   answer (`405 wrong_method` on the query endpoint).
 
+* The legacy v2 protocol in the JSP adapter (`src/adapters/jsp/`): the v2
+  engine, the `ja_type`/`ja_param`/`ja_filter`/`ja_host` request shape, the
+  v2 `{ "code": ... }` envelopes, v2 custom queries and the v2 upload flow
+  are gone. A request with no `X-JA-Version` header or with
+  `X-JA-Version: 3` is served exactly as before; any other present value,
+  including `2`, is refused with `400 bad_request`.
+
+* The 2.x client API: `get`, `post`, `put`, `delete`, `promise`, `file`,
+  `fill`, `filter`, `format`, `debug` and `log` are no longer exported, and
+  nothing in the client sends `X-JA-Version: 2` any more. The promise API
+  (`configure`, `query`, `mutate`, `upload`, `createTypedClient`,
+  `JsonAdapterError`, and the rest of the 3.x surface) is now the only client
+  API and lives directly under `src/` instead of `src/v3/`.
+
+> Pages that call get/post/put/delete, promise, file, fill, filter or format must move to query/mutate/upload before upgrading, or stay on 3.3.0; see docs/migration-2-to-3.md.
+
 ### Changed
+
+* Conformance cases 03 (`03-version-2`) and 86 (`86-upload-version-2`) are
+  back, now expecting `400 bad_request` (`application/problem+json`) for
+  `X-JA-Version: 2` like every other unsupported present value: the suite
+  holds 140 cases again.
 
 * .NET adapter configuration moved to the top level: there is one
   configuration and no `V3` section or option class. Every setting that
@@ -56,25 +85,6 @@ sit on `JsonAdapterOptions`), the 2.x `JsonAdapterHostOptions` deleted,
 `JaV3Response` -> `JaResponse`. The .NET adapter README's "Sites that
 implement `IJsonAdapterAuth` or reference adapter types" section shows the
 old and new signatures side by side.
-
-
-* The legacy v2 protocol in the JSP adapter (`src/adapters/jsp/`): the v2
-  engine, the `ja_type`/`ja_param`/`ja_filter`/`ja_host` request shape, the
-  v2 `{ "code": ... }` envelopes, v2 custom queries and the v2 upload flow
-  are gone. A request with no `X-JA-Version` header or with
-  `X-JA-Version: 3` is served exactly as before; any other present value,
-  including `2`, is refused with `400 bad_request`.
-
-* The 2.x client API: `get`, `post`, `put`, `delete`, `promise`, `file`,
-  `fill`, `filter`, `format`, `debug` and `log` are no longer exported, and
-  nothing in the client sends `X-JA-Version: 2` any more. The promise API
-  (`configure`, `query`, `mutate`, `upload`, `createTypedClient`,
-  `JsonAdapterError`, and the rest of the 3.x surface) is now the only client
-  API and lives directly under `src/` instead of `src/v3/`.
-
-> Pages that call get/post/put/delete, promise, file, fill, filter or format must move to query/mutate/upload before upgrading, or stay on 3.3.0; see docs/migration-2-to-3.md.
-
-### Changed
 
 * The PHP adapter's configuration moved to the top level: the settings that
   lived in the `v3` block (`queries`, `manifest`, `query_timeout`) now sit

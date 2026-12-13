@@ -57,7 +57,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: jdx/mise-action@v5
       - name: Lint the OpenAPI descriptions
-        run: npx --yes @redocly/cli@2.89.0 lint docs/openapi.yaml docs/openapi-v3.yaml
+        run: npx --yes @redocly/cli@2.89.0 lint docs/openapi.yaml
 
   asp:
     runs-on: ubuntu-latest
@@ -180,12 +180,12 @@ jobs:
           for status, code in re.findall(r'^\|\s*(\d{3})\s*\|\s*`([a-z_]+)`\s*\|', contract, re.M):
               status_for[code] = status
 
-          openapi = read_text('docs/openapi-v3.yaml')
-          m = re.search(r'V3ProblemDetails:.*?code:\n          type: string\n          enum:\n((?:            - \w+\n)+)', openapi, re.S)
+          openapi = read_text('docs/openapi.yaml')
+          m = re.search(r'ProblemDetails:.*?code:\n          type: string\n          enum:\n((?:            - \w+\n)+)', openapi, re.S)
           if m:
               known_codes = set(re.findall(r'-\s*(\w+)', m.group(1)))
           else:
-              bad.append('docs/openapi-v3.yaml: V3ProblemDetails code enum not found')
+              bad.append('docs/openapi.yaml: ProblemDetails code enum not found')
               known_codes = set(status_for)
 
           problem_re = re.compile(

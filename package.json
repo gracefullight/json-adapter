@@ -44,7 +44,6 @@
   "files": [
     "bin",
     "dist",
-    "json_adapter.js",
     "LICENSE",
     "README.md",
     "README.ko.md",

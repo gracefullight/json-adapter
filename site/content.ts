@@ -188,13 +188,13 @@ const enPages: Record<string, PageText> = {
       'Every failure rejects with JsonAdapterError; every response carries an X-Request-Id.',
     paragraphs: [
       'A non-2xx response fills error.status, error.code, error.title and error.detail from the RFC 9457 problem body (bad_request, unknown_query, wrong_method, forbidden, batch_failed, idempotency_mismatch, …); transport failures use status 0 with network_error, timeout, aborted or bad_response.',
-      'Every v3 response carries X-Request-Id, exposed as result.requestId / error.requestId. Pass requestId in any call’s options to send your own (1 to 64 chars of A-Z a-z 0-9 . _ -): the server echoes a valid value in the response header and in every server log line for the request, so a failed request matches its log lines by the id alone.',
+      'Every response carries X-Request-Id, exposed as result.requestId / error.requestId. Pass requestId in any call’s options to send your own (1 to 64 chars of A-Z a-z 0-9 . _ -): the server echoes a valid value in the response header and in every server log line for the request, so a failed request matches its log lines by the id alone.',
     ],
   },
   server: {
     title: 'The server side',
     intro:
-      'Each adapter’s config declares the same v3 queries: kind, connection, SQL, params.',
+      'Each adapter’s config declares the same queries: kind, connection, SQL, params.',
     paragraphs: [
       'The client never sends SQL, a host, or a query type. The server allowlist below is the whole surface: a name, a kind, a connection, fixed SQL with :name placeholders, the allowed parameter names, allowed filter columns, and — for keyset — the ordered keyset columns. The same definition in the four adapters’ idioms:',
     ],
@@ -289,13 +289,13 @@ const koPages: Record<string, PageText> = {
       '모든 실패는 JsonAdapterError로 거부되고, 모든 응답은 X-Request-Id를 실어 옵니다.',
     paragraphs: [
       '2xx가 아닌 응답은 RFC 9457 문제 본문에서 error.status, error.code, error.title, error.detail을 채웁니다(bad_request, unknown_query, wrong_method, forbidden, batch_failed, idempotency_mismatch 등). 전송 실패는 status 0에 network_error, timeout, aborted, bad_response를 씁니다.',
-      '모든 v3 응답은 X-Request-Id를 실어 오며 result.requestId / error.requestId로 노출됩니다. 어떤 호출의 옵션이든 requestId를 넘기면 직접 보낼 수 있습니다(1~64자, A-Z a-z 0-9 . _ -). 서버는 유효한 값을 응답 헤더와 해당 요청의 모든 서버 로그 라인에 그대로 에코하므로, 실패한 요청을 로그 줄과 아이디 하나로 맞출 수 있습니다.',
+      '모든 응답은 X-Request-Id를 실어 오며 result.requestId / error.requestId로 노출됩니다. 어떤 호출의 옵션이든 requestId를 넘기면 직접 보낼 수 있습니다(1~64자, A-Z a-z 0-9 . _ -). 서버는 유효한 값을 응답 헤더와 해당 요청의 모든 서버 로그 라인에 그대로 에코하므로, 실패한 요청을 로그 줄과 아이디 하나로 맞출 수 있습니다.',
     ],
   },
   server: {
     title: '서버 쪽',
     intro:
-      '각 어댑터의 설정은 같은 v3 쿼리를 선언합니다. kind, connection, SQL, params.',
+      '각 어댑터의 설정은 같은 쿼리를 선언합니다. kind, connection, SQL, params.',
     paragraphs: [
       '클라이언트는 SQL도, host도, 쿼리 타입도 보내지 않습니다. 아래 서버 허용 목록이 전체 표면입니다. 이름, kind, connection, :name 플레이스홀더만 있는 고정 SQL, 허용 파라미터 이름, 허용 필터 열, 그리고 키셋의 경우 정렬된 키셋 열이 있습니다. 같은 정의를 네 어댑터의 문법으로 나란히 보여 줍니다.',
     ],
@@ -306,7 +306,7 @@ export const en: LocaleContent = {
   code: 'en',
   label: 'English',
   simulatedNote:
-    'Simulated backend — no real database is behind this site. The real client (src/) runs in your browser against an in-browser simulation of protocol v3. See the backend contract and the real adapters (PHP, .NET, JSP, Classic ASP).',
+    'Simulated backend — no real database is behind this site. The real client (src/) runs in your browser against an in-browser simulation of the protocol. See the backend contract and the real adapters (PHP, .NET, JSP, Classic ASP).',
   backToIndex: 'All pages',
   run: 'Run',
   reset: 'Reset code',
@@ -320,7 +320,7 @@ export const en: LocaleContent = {
   serverSide: {
     title: 'The same query, in four config idioms',
     intro:
-      'One v3 query definition — listUsers, a read with filters — written the PHP, .NET, JSP and Classic ASP way. Names and values are identical; only the config syntax differs.',
+      'One query definition — listUsers, a read with filters — written the PHP, .NET, JSP and Classic ASP way. Names and values are identical; only the config syntax differs.',
     php: `'listUsers' => [
     'kind' => 'read',
     'connection' => 'main',
@@ -355,7 +355,7 @@ export const ko: LocaleContent = {
   code: 'ko',
   label: '한국어',
   simulatedNote:
-    '시뮬레이션 백엔드 — 이 사이트 뒤에는 실제 데이터베이스가 없습니다. 실제 클라이언트(src/)가 브라우저 안의 프로토콜 v3 시뮬레이션을 상대로 실행됩니다. 백엔드 계약과 실제 어댑터(PHP, .NET, JSP, Classic ASP)를 참고하세요.',
+    '시뮬레이션 백엔드 — 이 사이트 뒤에는 실제 데이터베이스가 없습니다. 실제 클라이언트(src/)가 브라우저 안의 프로토콜 시뮬레이션을 상대로 실행됩니다. 백엔드 계약과 실제 어댑터(PHP, .NET, JSP, Classic ASP)를 참고하세요.',
   backToIndex: '모든 페이지',
   run: '실행',
   reset: '코드 초기화',
@@ -369,7 +369,7 @@ export const ko: LocaleContent = {
   serverSide: {
     title: '같은 쿼리, 네 가지 설정 문법',
     intro:
-      '하나의 v3 쿼리 정의 — 필터를 받는 읽기 쿼리 listUsers — 를 PHP, .NET, JSP, Classic ASP 문법으로 썼습니다. 이름과 값은 동일하고 설정 문법만 다릅니다.',
+      '하나의 쿼리 정의 — 필터를 받는 읽기 쿼리 listUsers — 를 PHP, .NET, JSP, Classic ASP 문법으로 썼습니다. 이름과 값은 동일하고 설정 문법만 다릅니다.',
     php: `'listUsers' => [
     'kind' => 'read',
     'connection' => 'main',

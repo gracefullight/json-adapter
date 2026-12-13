@@ -1,6 +1,6 @@
 {
   "name": "01-version-no-header",
-  "description": "No X-JA-Version header selects v3 (the default).",
+  "description": "No X-JA-Version header is served (no header is the default).",
   "state": "seed",
   "request": {
     "method": "GET",

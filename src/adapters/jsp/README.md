@@ -1,12 +1,12 @@
 # JsonAdapter JSP adapter
 
-Jakarta Servlet 6 (Java 21) backend adapter for [JsonAdapter](../../../README.md). It implements the shared [backend contract](../../../docs/backend-contract.md) ([OpenAPI](../../../docs/openapi-v3.yaml)).
+Jakarta Servlet 6 (Java 21) backend adapter for [JsonAdapter](../../../README.md). It implements the shared [backend contract](../../../docs/backend-contract.md) ([OpenAPI](../../../docs/openapi.yaml)).
 
 ## What it provides
 
 - `com.jsonadapter.JsonAdapterServlet` mapped to `/json_adapter.jsp`, `/json_adapter.php`, and `/json_adapter`
 - `com.jsonadapter.UploadServlet` mapped to `/upload.jsp`, `/upload.php`, and `/upload` (multipart via `@MultipartConfig`)
-- Thin legacy JSP forwards: `json_adapter.jsp` and `upload.jsp`
+- Thin JSP forwards: `json_adapter.jsp` and `upload.jsp`
 - JDBC `PreparedStatement` execution only (no SQL string concatenation for values)
 - JSON parsing/serialization with Jackson
 - Config loading from a JSON file (or a simple `.properties` file) pointed to by the `jsonadapter.config` servlet context init param, system property, or `JSONADAPTER_CONFIG` environment variable
@@ -250,4 +250,4 @@ Errors are RFC 9457 problem details with `Content-Type: application/problem+json
 
 ## Tests
 
-JUnit 5 tests use an in-memory H2 database and servlet request/response test doubles. The suite covers reads, paging rules and clamping, every filter operator plus a refused column, writes with `insertId`, 404/405/415, version header rules, the three auth results, the no-hook rules and uploads. A conformance suite validates real responses (success and errors) against `docs/openapi-v3.yaml`, and the shared cases under `conformance/` run in `ConformanceTest`.
+JUnit 5 tests use an in-memory H2 database and servlet request/response test doubles. The suite covers reads, paging rules and clamping, every filter operator plus a refused column, writes with `insertId`, 404/405/415, version header rules, the three auth results, the no-hook rules and uploads. A conformance suite validates real responses (success and errors) against `docs/openapi.yaml`, and the shared cases under `conformance/` run in `ConformanceTest`.

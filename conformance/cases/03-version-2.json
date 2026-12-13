@@ -1,0 +1,24 @@
+{
+  "name": "03-version-2",
+  "description": "X-JA-Version: 2 is refused like any other unsupported present value: 400 bad_request, the same expectation shape as case 04 (contract B.1).",
+  "state": "seed",
+  "request": {
+    "method": "GET",
+    "headers": { "X-JA-Version": "2" },
+    "query": { "name": "getUser", "params": { "id": 1 } }
+  },
+  "expect": {
+    "status": 400,
+    "headers": {
+      "content-type": "application/problem+json; charset=utf-8",
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff"
+    },
+    "body": {
+      "type": "about:blank",
+      "title": "Bad request",
+      "status": 400,
+      "code": "bad_request"
+    }
+  }
+}

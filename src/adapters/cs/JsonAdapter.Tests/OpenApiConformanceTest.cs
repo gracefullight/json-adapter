@@ -6,13 +6,13 @@ using Xunit;
 namespace JsonAdapter.Tests;
 
 /// <summary>
-/// Pins the adapter's real responses to docs/openapi-v3.yaml: reads, paged
+/// Pins the adapter's real responses to docs/openapi.yaml: reads, paged
 /// reads, writes, the upload result and every problem body must match the
 /// schemas the description declares.
 /// </summary>
 public sealed class OpenApiConformanceTest
 {
-    private static readonly JsonObject Spec = OpenApiSpec.Load("openapi-v3.yaml");
+    private static readonly JsonObject Spec = OpenApiSpec.Load("openapi.yaml");
 
     [Fact]
     public async Task ReadResponseConformsToTheSpec()
@@ -22,7 +22,7 @@ public sealed class OpenApiConformanceTest
 
         Assert.Equal(200, status);
         OpenApiSpec.AssertConformsToOperation(Spec, "/json_adapter", "get", body);
-        OpenApiSpec.AssertConformsToSchema(Spec, "V3ReadSuccess", body);
+        OpenApiSpec.AssertConformsToSchema(Spec, "ReadSuccess", body);
     }
 
     [Fact]
@@ -34,7 +34,7 @@ public sealed class OpenApiConformanceTest
 
         Assert.Equal(200, status);
         OpenApiSpec.AssertConformsToOperation(Spec, "/json_adapter", "get", body);
-        OpenApiSpec.AssertConformsToSchema(Spec, "V3PagedReadSuccess", body);
+        OpenApiSpec.AssertConformsToSchema(Spec, "PagedReadSuccess", body);
     }
 
     [Fact]
@@ -49,7 +49,7 @@ public sealed class OpenApiConformanceTest
 
         Assert.Equal(200, status);
         OpenApiSpec.AssertConformsToOperation(Spec, "/json_adapter", "post", body);
-        OpenApiSpec.AssertConformsToSchema(Spec, "V3WriteSuccess", body);
+        OpenApiSpec.AssertConformsToSchema(Spec, "WriteSuccess", body);
     }
 
     [Fact]
@@ -73,7 +73,7 @@ public sealed class OpenApiConformanceTest
 
         Assert.Equal(200, status);
         OpenApiSpec.AssertConformsToOperation(Spec, "/json_adapter", "post", body);
-        OpenApiSpec.AssertConformsToSchema(Spec, "V3BatchSuccess", body);
+        OpenApiSpec.AssertConformsToSchema(Spec, "BatchSuccess", body);
     }
 
     [Fact]
@@ -85,7 +85,7 @@ public sealed class OpenApiConformanceTest
 
         Assert.Equal(409, (int)response.StatusCode);
         var body = await ProblemBody(response);
-        OpenApiSpec.AssertConformsToSchema(Spec, "V3ProblemDetails", body);
+        OpenApiSpec.AssertConformsToSchema(Spec, "ProblemDetails", body);
         Assert.Equal("batch_failed", (string?)body["code"]);
         Assert.Equal(0, (int?)body["step"]);
     }
@@ -98,7 +98,7 @@ public sealed class OpenApiConformanceTest
 
         Assert.Equal(201, status);
         OpenApiSpec.AssertConformsToResponse(Spec, "/upload", "post", "201", "application/json", body);
-        OpenApiSpec.AssertConformsToSchema(Spec, "V3UploadSuccess", body);
+        OpenApiSpec.AssertConformsToSchema(Spec, "UploadSuccess", body);
     }
 
     [Fact]
@@ -109,7 +109,7 @@ public sealed class OpenApiConformanceTest
             "/json_adapter?" + TestHttp.Query(("name", "nope")));
 
         Assert.Equal(404, (int)response.StatusCode);
-        OpenApiSpec.AssertConformsToSchema(Spec, "V3ProblemDetails", await ProblemBody(response));
+        OpenApiSpec.AssertConformsToSchema(Spec, "ProblemDetails", await ProblemBody(response));
     }
 
     [Fact]
@@ -120,7 +120,7 @@ public sealed class OpenApiConformanceTest
             "/json_adapter?" + TestHttp.Query(("name", "getUser")));
 
         Assert.Equal(400, (int)response.StatusCode);
-        OpenApiSpec.AssertConformsToSchema(Spec, "V3ProblemDetails", await ProblemBody(response));
+        OpenApiSpec.AssertConformsToSchema(Spec, "ProblemDetails", await ProblemBody(response));
     }
 
     [Fact]
@@ -131,7 +131,7 @@ public sealed class OpenApiConformanceTest
             "/json_adapter?" + TestHttp.Query(("name", "insertUser")));
 
         Assert.Equal(405, (int)response.StatusCode);
-        OpenApiSpec.AssertConformsToSchema(Spec, "V3ProblemDetails", await ProblemBody(response));
+        OpenApiSpec.AssertConformsToSchema(Spec, "ProblemDetails", await ProblemBody(response));
     }
 
     [Fact]
@@ -142,7 +142,7 @@ public sealed class OpenApiConformanceTest
             content: TestHttp.Content("name=insertUser", "application/x-www-form-urlencoded"));
 
         Assert.Equal(415, (int)response.StatusCode);
-        OpenApiSpec.AssertConformsToSchema(Spec, "V3ProblemDetails", await ProblemBody(response));
+        OpenApiSpec.AssertConformsToSchema(Spec, "ProblemDetails", await ProblemBody(response));
     }
 
     [Fact]
@@ -153,7 +153,7 @@ public sealed class OpenApiConformanceTest
             content: TestHttp.Content("""{"name":"insertUser","params":{"name":"eve","age":1}}""", "application/json"));
 
         Assert.Equal(403, (int)response.StatusCode);
-        OpenApiSpec.AssertConformsToSchema(Spec, "V3ProblemDetails", await ProblemBody(response));
+        OpenApiSpec.AssertConformsToSchema(Spec, "ProblemDetails", await ProblemBody(response));
     }
 
     private static async Task<JsonObject> ProblemBody(HttpResponseMessage response)

@@ -1,6 +1,6 @@
 {
   "name": "04-version-other",
-  "description": "Any other present X-JA-Version value is refused with 400 bad_request and never treated as v2 or v3.",
+  "description": "Any other present X-JA-Version value is refused with 400 bad_request and never treated as served.",
   "state": "seed",
   "request": {
     "method": "GET",

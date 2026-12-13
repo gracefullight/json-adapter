@@ -1,6 +1,6 @@
 {
   "name": "90-write-claims-upload",
-  "description": "A v3 write carrying a top-level `uploads` array claims the named rows inside the write transaction (contract B.9): the write applies and the after read shows the row claimed.",
+  "description": "A write carrying a top-level `uploads` array claims the named rows inside the write transaction (contract B.9): the write applies and the after read shows the row claimed.",
   "state": "seed",
   "seed_uploads": [
     {

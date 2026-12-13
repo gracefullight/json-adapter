@@ -7,7 +7,7 @@ The GitHub Pages demo for JsonAdapter. The site is plain static files:
   `README.ko.md`.
 - `render.mjs` — renders `content.json` (built from `content.ts`) into
   static HTML pages under the configured base path.
-- `simulated-backend.ts` — the in-browser simulation of protocol v3 that
+- `simulated-backend.ts` — the in-browser simulation of the protocol that
   the real client talks to on this site. It is part of the site only: it
   never ships in the npm package or the library bundle.
 - `examples/runner.ts` — runs a snippet through the real client

@@ -1,6 +1,6 @@
 {
   "name": "89-upload-tracks-row",
-  "description": "With tracking configured (fixture uploads.tracking), a successful v3 upload inserts its row (path, unclaimed) before answering 201, and the body gains `path` = <folder>/<file> (contract B.9); the after read proves the row exists unclaimed. Only the generated name/path and the volatile created_at are matched.",
+  "description": "With tracking configured (fixture uploads.tracking), a successful upload inserts its row (path, unclaimed) before answering 201, and the body gains `path` = <folder>/<file> (contract B.9); the after read proves the row exists unclaimed. Only the generated name/path and the volatile created_at are matched.",
   "state": "seed",
   "request": {
     "method": "POST",

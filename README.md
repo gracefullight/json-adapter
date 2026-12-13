@@ -13,14 +13,13 @@ one wire format, and backend adapters for PHP, Classic ASP, JSP and .NET.
 
 - [Install](#install)
 - [API](#api)
-- [Migrating from 2.x](#migrating-from-2x)
+- [Migrating from the old API](#migrating-from-the-old-api)
 - [Quick start](#quick-start)
 - [Where requests go](#where-requests-go)
 - [Wire format](#wire-format)
 - [Backend adapters](#backend-adapters)
 - [Browser support](#browser-support)
 - [Files in this repository](#files-in-this-repository)
-- [Migrating from the jQuery version](#migrating-from-the-jquery-version)
 - [Development](#development)
 
 ## What is this?
@@ -86,10 +85,10 @@ CDN copy cannot reach your backend. Serve the file from your own origin.
 
 ## API
 
-The promise API speaks protocol v3, which is the backend default
-(`X-JA-Version: 3` or no header at all): every request carries
-`X-JA-Version: 3`, so it works against servers that have not been upgraded.
-See [docs/backend-contract.md](docs/backend-contract.md) Part B for the wire
+The client speaks the one protocol every adapter now serves: a request with
+no `X-JA-Version` header, or with `X-JA-Version: 3`, is served, and every
+request carries `X-JA-Version: 3`. See
+[docs/backend-contract.md](docs/backend-contract.md) Part B for the wire
 contract.
 
 ``` js
@@ -186,7 +185,7 @@ try {
 | `db.createIdempotencyKey()` | a fresh random idempotency key (`crypto.randomUUID()` with a fallback) for `options.idempotencyKey` |
 | `db.upload(file, { folder, type?, signal?, onProgress? })` | multipart upload |
 | `db.where(column, op, value)` | build one filter object |
-| `db.JsonAdapterError` | the rejection type of every v3 call |
+| `db.JsonAdapterError` | the rejection type of every call |
 
 Paging (`page`/`size`) resolves with `{ data, page }`. By default `page` also
 carries `total`, the number of rows matching the query and filters, computed
@@ -223,7 +222,7 @@ non-2xx response fills them from the RFC 9457 problem details body; transport
 failures use `status` `0` with the `code` `network_error`, `timeout`, `aborted`
 or `bad_response`.
 
-Every v3 response carries an `X-Request-Id` header, and results and errors
+Every response carries an `X-Request-Id` header, and results and errors
 expose it as `requestId` (plain reads attach it to the rows array). Pass
 `requestId` in any call's options to send your own (1 to 64 characters from
 `A-Z a-z 0-9 . _ -`): the server echoes a valid value in the response header
@@ -246,8 +245,8 @@ contract B.2.4); the client never retries on its own. Cross-origin, allow
 Reads can also travel in the POST body (`query` with `body: true`, contract
 B.2.5) and several reads can share one round trip (`queryAll`, contract
 B.2.6). The body read is an explicit opt-in — the client never switches on
-its own, so it keeps working against an older server unless the caller asks
-for a body read — and its response is exactly what the same read answers
+its own, so the caller opts in explicitly — and its response is exactly
+what the same read answers
 over GET. `queryAll` entries are independent (there is no transaction
 across them): each resolves as `{ status, body }` — the read's success body
 on 200, that entry's problem body otherwise — and one entry failing does
@@ -268,17 +267,17 @@ with nothing written. Unclaimed files older than the configured TTL
 ### Shared query manifest and typed queries
 
 A site that runs more than one adapter — or moves between adapters —
-should not write the same v3 queries in every adapter's config idiom. The
+should not write the same queries in every adapter's config idiom. The
 **query manifest** (contract B.3.2) is one neutral JSON file holding only
-the v3 definitions (`queries`: per query its `kind`, `connection`, `sql`,
+the query definitions (`queries`: per query its `kind`, `connection`, `sql`,
 `params`, `server_params`, `array_params`, `filters`, `keyset` and
 `timeout`), validated by the JSON Schema at
 [docs/query-manifest.schema.json](docs/query-manifest.schema.json). It
 holds no secrets: connections are named, and each adapter keeps its
 connection strings, credentials, upload and idempotency settings in its own
 config as today. Point an adapter at the file with its one setting — PHP
-`v3.manifest`, .NET `V3.Manifest`, JSP `queryManifest`, Classic ASP
-`query_manifest` — and it loads its queries from there. Inline queries keep
+top-level `manifest`, .NET `JsonAdapter:Manifest`, JSP `queryManifest`,
+Classic ASP `query_manifest` — and it loads its queries from there. Inline queries keep
 working alongside the manifest; a name declared in both places is reported
 by the configuration check and answers `500 server_error`, and a missing or
 unparsable manifest is reported by the check and makes only the manifest
@@ -325,9 +324,9 @@ Without a generated type everything behaves and types exactly as today —
 the typed client is a compile-time view over the same calls and changes no
 run-time behaviour.
 
-## Migrating from 2.x
+## Migrating from the old API
 
-The 2.x API was removed in the next 3.x release. Pages that still call
+The old client API was removed in the next release. Pages that still call
 `db.get`/`db.post`/`db.put`/`db.delete`, `db.filter`, `db.promise`,
 `db.file.upload`, `db.fill`, `db.format.innerJoin`, `db.debug` or `db.log`
 must move to `db.query`/`db.mutate`/`db.upload` before upgrading, or stay
@@ -393,18 +392,30 @@ Every request carries `X-JA-Version: 3`. Reads are sent as a GET query string
 unless `body: true` is passed, in which case they travel in the POST body;
 writes and batch writes are POST JSON bodies. See
 [docs/backend-contract.md](docs/backend-contract.md) Part B for the full
-contract.
+contract. A request with no `X-JA-Version` header or with
+`X-JA-Version: 3` is served; any other present value is refused with
+`400 bad_request`.
 
 ## Backend adapters
 
-Support level carried over from 1.x:
-
 | Backend | Notes |
 | --- | --- |
-| PHP | full support: queries, filters, custom queries, upload |
-| .NET (`src/adapters/cs/`) | full support: queries, filters, custom queries, upload |
+| PHP | queries, filters, paging, writes, uploads |
+| .NET (`src/adapters/cs/`) | queries, filters, paging, writes, uploads |
 | Classic ASP | query calls and filters |
 | JSP (`src/adapters/jsp/`) | Jakarta Servlet 6 / Java 21 adapter: queries, filters, paging, writes, uploads (see [src/adapters/jsp/README.md](src/adapters/jsp/README.md)) |
+
+Server configuration, one shape per adapter:
+
+- **PHP** (`config.php`): top-level `queries`, `manifest` and
+  `query_timeout`; connections under `hosts.<name>` (`dsn`, `user`,
+  `password`, optional per-connection `idempotency_table`).
+- **.NET** (`JsonAdapter` section): `Connections`, `Queries`, `Manifest`
+  and `QueryTimeout` directly under `JsonAdapter`.
+- **JSP**: `hosts.<name>.queries` for the allowlist, top-level
+  `queryManifest` and `queryTimeout` beside `hosts`.
+- **Classic ASP**: `cfg("queries")` (`JaV3QueryDef` entries),
+  `cfg("connections")`, and top-level `query_manifest` / `query_timeout`.
 
 The PHP and .NET adapters ship in this repository: read
 [docs/backend-contract.md](docs/backend-contract.md) for the wire format and
@@ -412,14 +423,12 @@ the security contract every adapter follows, [src/adapters/php/README.md](src/ad
 set the PHP one up and [src/adapters/cs/README.md](src/adapters/cs/README.md) for the .NET one. The same
 API is described as an OpenAPI 3.1 document in
 [docs/openapi.yaml](docs/openapi.yaml), and every adapter — the PHP one and the
-.NET (`src/adapters/cs/`), JSP and Classic ASP ones — must conform to it. The client and its
-wire format remain the versioned contract here.
+.NET (`src/adapters/cs/`), JSP and Classic ASP ones — must conform to it.
 
 ## Browser support
 
 Any browser with `fetch` and native `Promise`: current Chrome, Edge, Firefox and
-Safari, and their webviews. Internet Explorer 11 is not supported — use the
-legacy build described below for it.
+Safari, and their webviews. Internet Explorer 11 is not supported.
 
 The package itself runs in the browser. Node.js 26 (installed through mise) is
 only needed to work on this repository (see [Development](#development)).
@@ -433,7 +442,6 @@ only needed to work on this repository (see [Development](#development)).
 | `dist/json-adapter.cjs` | CommonJS build, generated by `npm run build` |
 | `dist/json-adapter.js` | IIFE build (global `db`), generated by `npm run build` |
 | `dist/types/index.d.ts` | TypeScript declarations for the public API, including the global `db` the IIFE build creates |
-| `json_adapter.js` | **legacy JsonAdapter 1.2**, the jQuery-based build, kept for pages that must stay on jQuery (only lint-cosmetic edits since 1.x) |
 | `test/` | vitest suite (`npm test`) |
 | `src/adapters/php/` | PHP backend adapter (`json_adapter.php`, `upload.php`, tests) |
 | `src/adapters/asp/` | Classic ASP (VBScript) backend adapter for IIS (**unverified**: no automated CI/runtime test in this repo; see `src/adapters/asp/README.md`) |
@@ -445,18 +453,8 @@ only needed to work on this repository (see [Development](#development)).
 | `docs/openapi.yaml` | the OpenAPI 3.1 description of the backend adapter API, shared by every adapter |
 | `CHANGELOG.md` | release notes |
 
-The npm package ships `dist/`, the legacy `json_adapter.js`,
-`README.md`, `README.ko.md` and `CHANGELOG.md`.
-
-## Migrating from the jQuery version
-
-The legacy jQuery build is `json_adapter.js` (1.2), kept in the repository for
-pages that cannot drop jQuery yet; it is not what the npm entry points serve.
-The current client needs no jQuery: load `dist/json-adapter.js` (the IIFE
-build) or import `@gracefullight/json-adapter`, call
-`db.configure({ endpoint })`, and use the promise API (`db.query`,
-`db.mutate`, `db.upload`). See [Migrating from 2.x](#migrating-from-2x) for the
-call-by-call mapping from the old 2.x functions. IE11 is not supported.
+The npm package ships `dist/`, `README.md`, `README.ko.md` and
+`CHANGELOG.md`.
 
 ## Development
 

@@ -1,6 +1,6 @@
 {
   "name": "02-version-3",
-  "description": "X-JA-Version: 3 selects v3.",
+  "description": "X-JA-Version: 3 is served.",
   "state": "seed",
   "request": {
     "method": "GET",

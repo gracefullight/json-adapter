@@ -17,7 +17,7 @@ A request with no `X-JA-Version` header, or with `X-JA-Version: 3`, is
 served by the one protocol below; any other present value is refused with
 `400 bad_request`. The wire format is specified in
 [docs/backend-contract.md](../../../docs/backend-contract.md) Part B and
-[docs/openapi-v3.yaml](../../../docs/openapi-v3.yaml).
+[docs/openapi.yaml](../../../docs/openapi.yaml).
 
 ## Files
 
@@ -375,7 +375,7 @@ upload tracking and claiming, the upload refusals
 (extension, spoofed content type, unknown folder, oversize file and image),
 the configuration check (including the leftover-old-shape reports),
 problem details, version selection, and conformance against
-`docs/openapi-v3.yaml` and the shared cases under `conformance/`.
+`docs/openapi.yaml` and the shared cases under `conformance/`.
 
 ## Notes
 

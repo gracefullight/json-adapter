@@ -1,6 +1,6 @@
 {
   "name": "133-request-id-problem",
-  "description": "A v3 problem response carries X-Request-Id echoing a valid client id (contract B.8).",
+  "description": "A problem response carries X-Request-Id echoing a valid client id (contract B.8).",
   "state": "seed",
   "request": {
     "method": "GET",
