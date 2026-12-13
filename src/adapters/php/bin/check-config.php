@@ -3,8 +3,8 @@
 declare(strict_types=1);
 
 /**
- * The v3 configuration check (docs/backend-contract.md, Part B "configuration
- * check"): validates every v3 query definition in a config file ahead of
+ * The configuration check (docs/backend-contract.md, Part B "configuration
+ * check"): validates every query definition in a config file ahead of
  * requests and prints the complete list of problems, one per line.
  *
  * Usage: php src/adapters/php/bin/check-config.php path/to/config.php
@@ -34,8 +34,8 @@ if (!is_file($configPath)) {
 
 require_once __DIR__ . '/../src/http.php';
 require_once __DIR__ . '/../src/database.php';
-require_once __DIR__ . '/../src/query_v3.php';
-require_once __DIR__ . '/../src/check_v3.php';
+require_once __DIR__ . '/../src/query.php';
+require_once __DIR__ . '/../src/check.php';
 
 $config = require $configPath;
 if (!is_array($config)) {
@@ -43,14 +43,14 @@ if (!is_array($config)) {
     exit(1);
 }
 
-$problems = ja_v3_check_config($config);
+$problems = ja_check_config($config);
 if ($problems !== []) {
     foreach ($problems as $problem) {
         fwrite(STDOUT, $problem . PHP_EOL);
     }
-    fwrite(STDERR, count($problems) . ' v3 configuration problem(s) found in ' . $configPath . PHP_EOL);
+    fwrite(STDERR, count($problems) . ' configuration problem(s) found in ' . $configPath . PHP_EOL);
     exit(1);
 }
 
-fwrite(STDOUT, 'v3 configuration is valid: ' . $configPath . PHP_EOL);
+fwrite(STDOUT, 'configuration is valid: ' . $configPath . PHP_EOL);
 exit(0);

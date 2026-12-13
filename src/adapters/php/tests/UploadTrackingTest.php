@@ -8,11 +8,11 @@ use PHPUnit\Framework\TestCase;
  * Upload tracking and claiming (contract B.9): the tracking row insert, the
  * claim inside the write transaction, the unclaimed sweep and the
  * configuration check rules. The shared cases live in
- * conformance/cases/89-97.json and run in V3ConformanceTest; these tests
+ * conformance/cases/89-97.json and run in ConformanceTest; these tests
  * pin the PHP-specific edges (a failed recording deletes the file, a sweep
  * failure never fails the upload, path resolution).
  */
-final class V3UploadTrackingTest extends TestCase
+final class UploadTrackingTest extends TestCase
 {
     private string $dbFile;
 
@@ -65,20 +65,18 @@ final class V3UploadTrackingTest extends TestCase
                     'idempotency_table' => 'ja_idempotency_keys',
                 ],
             ],
-            'v3' => [
-                'queries' => [
-                    'insertUser' => [
-                        'kind' => 'write',
-                        'connection' => 'main',
-                        'sql' => 'INSERT INTO users (name, age, status) VALUES (:name, :age, :status)',
-                        'params' => ['name', 'age', 'status'],
-                    ],
-                    'renameUser' => [
-                        'kind' => 'write',
-                        'connection' => 'main',
-                        'sql' => 'UPDATE users SET name = :name WHERE id = :id',
-                        'params' => ['name', 'id'],
-                    ],
+            'queries' => [
+                'insertUser' => [
+                    'kind' => 'write',
+                    'connection' => 'main',
+                    'sql' => 'INSERT INTO users (name, age, status) VALUES (:name, :age, :status)',
+                    'params' => ['name', 'age', 'status'],
+                ],
+                'renameUser' => [
+                    'kind' => 'write',
+                    'connection' => 'main',
+                    'sql' => 'UPDATE users SET name = :name WHERE id = :id',
+                    'params' => ['name', 'id'],
                 ],
             ],
             'uploads' => [
@@ -136,7 +134,7 @@ final class V3UploadTrackingTest extends TestCase
 
     public function testTrackedUploadInsertsRowAndAnswersPath(): void
     {
-        [$status, $body] = ja_handle_upload_v3(
+        [$status, $body] = ja_handle_upload(
             $this->trackedConfig(),
             $this->tempFile('note.txt', 'hello'),
             ['folder' => 'doc', 'type' => 'document'],
@@ -156,7 +154,7 @@ final class V3UploadTrackingTest extends TestCase
 
     public function testUntrackedUploadHasNoPathField(): void
     {
-        [$status, $body] = ja_handle_upload_v3(
+        [$status, $body] = ja_handle_upload(
             $this->config(),
             $this->tempFile('note.txt', 'hello'),
             ['folder' => 'doc', 'type' => 'document'],
@@ -174,7 +172,7 @@ final class V3UploadTrackingTest extends TestCase
         $pdo = new PDO('sqlite:' . $this->dbFile);
         $pdo->exec('DROP TABLE ja_uploads');
 
-        [$status, $body] = ja_handle_upload_v3(
+        [$status, $body] = ja_handle_upload(
             $this->trackedConfig(),
             $this->tempFile('note.txt', 'hello'),
             ['folder' => 'doc', 'type' => 'document'],
@@ -196,7 +194,7 @@ final class V3UploadTrackingTest extends TestCase
             'uploads' => ['doc/seeded.txt'],
         ]);
 
-        [$status, $body] = ja_handle_query_v3($config, 'POST', [], $raw, 'application/json');
+        [$status, $body] = ja_handle_query($config, 'POST', [], $raw, 'application/json');
 
         self::assertSame(200, $status);
         self::assertSame(1, $body['affected']);
@@ -213,7 +211,7 @@ final class V3UploadTrackingTest extends TestCase
             'uploads' => ['doc/ghost.txt'],
         ]);
 
-        [$status, $body] = ja_handle_query_v3($config, 'POST', [], $raw, 'application/json');
+        [$status, $body] = ja_handle_query($config, 'POST', [], $raw, 'application/json');
 
         self::assertSame(409, $status);
         self::assertSame('upload_unclaimed', $body['code']);
@@ -230,7 +228,7 @@ final class V3UploadTrackingTest extends TestCase
             'uploads' => ['doc/seeded.txt'],
         ]);
 
-        [$status, $body] = ja_handle_query_v3($this->config(), 'POST', [], $raw, 'application/json');
+        [$status, $body] = ja_handle_query($this->config(), 'POST', [], $raw, 'application/json');
 
         self::assertSame(400, $status);
         self::assertSame('bad_request', $body['code']);
@@ -245,7 +243,7 @@ final class V3UploadTrackingTest extends TestCase
                 'params' => ['name' => 'eve', 'age' => 22, 'status' => 'active'],
                 'uploads' => $uploads,
             ]);
-            [$status] = ja_handle_query_v3($config, 'POST', [], $raw, 'application/json');
+            [$status] = ja_handle_query($config, 'POST', [], $raw, 'application/json');
             self::assertSame(400, $status, json_encode($uploads));
         }
     }
@@ -259,7 +257,7 @@ final class V3UploadTrackingTest extends TestCase
             file_put_contents($this->uploadDir . DIRECTORY_SEPARATOR . $name, 'x');
         }
 
-        [$status] = ja_handle_upload_v3(
+        [$status] = ja_handle_upload(
             $this->trackedConfig(),
             $this->tempFile('trigger.txt', 'hello'),
             ['folder' => 'doc', 'type' => 'document'],
@@ -284,7 +282,7 @@ final class V3UploadTrackingTest extends TestCase
             @unlink($outside);
         }
 
-        [$status] = ja_handle_upload_v3(
+        [$status] = ja_handle_upload(
             $this->trackedConfig(),
             $this->tempFile('trigger.txt', 'hello'),
             ['folder' => 'doc', 'type' => 'document'],
@@ -308,8 +306,8 @@ final class V3UploadTrackingTest extends TestCase
         $badConnection['uploads']['tracking']['connection'] = 'missing';
 
         foreach ([$badTable, $badTtl, $badConnection] as $config) {
-            self::assertNotSame([], ja_v3_check_config($config));
+            self::assertNotSame([], ja_check_config($config));
         }
-        self::assertSame([], ja_v3_check_config($this->trackedConfig()));
+        self::assertSame([], ja_check_config($this->trackedConfig()));
     }
 }

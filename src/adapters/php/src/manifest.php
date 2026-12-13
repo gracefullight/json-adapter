@@ -4,13 +4,13 @@ declare(strict_types=1);
 
 /**
  * The shared query manifest (docs/backend-contract.md B.3.2): one neutral
- * JSON file whose `queries` object holds the v3 definitions every adapter
- * can load. PHP points at it with `v3.manifest` (a filesystem path); the
+ * JSON file whose `queries` object holds the definitions every adapter
+ * can load. PHP points at it with `manifest` (a filesystem path); the
  * file holds no secrets — connections are named, and the adapter keeps its
  * connection strings and credentials in config.php as today.
  *
- * ja_v3_manifest() is the single reading of the file, shared by the request
- * path (ja_v3_query_definition) and the configuration check, so the two
+ * ja_manifest() is the single reading of the file, shared by the request
+ * path (ja_query_definition) and the configuration check, so the two
  * cannot drift. It returns array{queries: array, problem: ?string}:
  *
  * - no manifest configured: queries [], problem null (exactly as before);
@@ -27,12 +27,11 @@ declare(strict_types=1);
  */
 
 /**
- * The configured manifest path (`v3.manifest`), or null when unset.
+ * The configured manifest path (`manifest`), or null when unset.
  */
-function ja_v3_manifest_path(array $config): ?string
+function ja_manifest_path(array $config): ?string
 {
-    $v3 = is_array($config['v3'] ?? null) ? $config['v3'] : [];
-    $path = $v3['manifest'] ?? null;
+    $path = $config['manifest'] ?? null;
     return is_string($path) && $path !== '' ? $path : null;
 }
 
@@ -43,9 +42,9 @@ function ja_v3_manifest_path(array $config): ?string
  *
  * @return array{queries: array<string, mixed>, problem: ?string}
  */
-function ja_v3_manifest(array $config): array
+function ja_manifest(array $config): array
 {
-    $path = ja_v3_manifest_path($config);
+    $path = ja_manifest_path($config);
     if ($path === null) {
         return ['queries' => [], 'problem' => null];
     }
@@ -68,11 +67,11 @@ function ja_v3_manifest(array $config): array
 }
 
 /**
- * The v3 queries merged from both sources is NOT how lookup works (a name
+ * Merging the queries from both sources is NOT how lookup works (a name
  * in both is a configuration error, contract B.3.2); this reports whether
  * a name is declared in both places.
  */
-function ja_v3_manifest_duplicate(array $inlineQueries, array $manifestQueries, string $name): bool
+function ja_manifest_duplicate(array $inlineQueries, array $manifestQueries, string $name): bool
 {
     return array_key_exists($name, $inlineQueries) && array_key_exists($name, $manifestQueries);
 }

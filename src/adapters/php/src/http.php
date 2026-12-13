@@ -12,14 +12,14 @@ declare(strict_types=1);
 final class JaError extends RuntimeException
 {
     /**
-     * @param string|null $problemCode stable v3 code (too_large, unsupported_type, …)
-     *   carried so v3 handlers map refusals by code instead of parsing log text
-     * @param int|null $problemStatus the v3 HTTP status for that code
+     * @param string|null $problemCode stable problem code (too_large, unsupported_type, …)
+     *   carried so the upload handler maps refusals by code instead of parsing log text
+     * @param int|null $problemStatus the HTTP status for that code
      */
     public function __construct(
         public readonly string $clientMessage,
         public readonly string $logDetail = '',
-        public readonly int $status = 200,
+        public readonly int $status = 400,
         public readonly ?string $problemCode = null,
         public readonly ?int $problemStatus = null,
     ) {
@@ -27,7 +27,7 @@ final class JaError extends RuntimeException
     }
 }
 
-final class JaV3Problem extends RuntimeException
+final class JaProblem extends RuntimeException
 {
     public function __construct(
         public readonly string $title,
@@ -64,50 +64,25 @@ function ja_load_config(string $dir): array
 }
 
 /**
- * Builds the request payload the way the client sends it: a query string on
- * GET (jQuery $.param shapes, e.g. ja_filter[0][column]), a JSON body on the
- * write methods.
- */
-function ja_request_payload(string $method): array
-{
-    if ($method === 'GET') {
-        parse_str($_SERVER['QUERY_STRING'] ?? '', $payload);
-        return $payload;
-    }
-
-    $raw = file_get_contents('php://input');
-    if ($raw === false || $raw === '') {
-        throw new JaError('bad request', 'request body is empty');
-    }
-    $payload = json_decode($raw, true);
-    if (!is_array($payload)) {
-        throw new JaError('bad request', 'request body is not a JSON object');
-    }
-    return $payload;
-}
-
-/**
- * The request id of the v3 request being handled (contract B.8), or null
- * outside one: v2 requests never set it, so v2 responses, log lines and
- * hook contexts stay byte-for-byte as before. Set once per v3 request by
- * ja_set_request_id(); read by the response sender, the logger and the v3
- * auth hook context.
+ * The request id of the request being handled (contract B.8), or null outside
+ * one. Set once per request by ja_set_request_id(); read by the response
+ * sender, the logger and the auth hook context.
  */
 function ja_current_request_id(): ?string
 {
-    $id = $GLOBALS['JA_V3_REQUEST_ID'] ?? null;
+    $id = $GLOBALS['JA_REQUEST_ID'] ?? null;
     return is_string($id) && $id !== '' ? $id : null;
 }
 
 function ja_set_request_id(string $id): void
 {
-    $GLOBALS['JA_V3_REQUEST_ID'] = $id;
+    $GLOBALS['JA_REQUEST_ID'] = $id;
 }
 
-/** Clears the request id (a v3 request has ended); v2 handling never sets one. */
+/** Clears the request id (a request has ended). */
 function ja_clear_request_id(): void
 {
-    unset($GLOBALS['JA_V3_REQUEST_ID']);
+    unset($GLOBALS['JA_REQUEST_ID']);
 }
 
 /** True when $value is a usable client request id (contract B.8): 1 to 64 characters from A-Z a-z 0-9 . _ -. */
@@ -133,8 +108,8 @@ function ja_resolve_request_id(?string $headerValue): string
 }
 
 /**
- * Every response is JSON with the contract headers. A v3 request id set for
- * this request rides along as X-Request-Id; v2 responses never carry it.
+ * Every response is JSON with the contract headers. The request id set for
+ * this request rides along as X-Request-Id.
  */
 function ja_send_json(int $status, array $body, string $contentType = 'application/json; charset=utf-8', array $extraHeaders = []): void
 {
@@ -157,7 +132,7 @@ function ja_send_problem(int $status, array $body): void
     ja_send_json($status, $body, 'application/problem+json; charset=utf-8');
 }
 
-function ja_v3_error_body(?array $config, string $title, int $status, string $code, string $detail = '', ?int $step = null): array
+function ja_error_body(?array $config, string $title, int $status, string $code, string $detail = '', ?int $step = null): array
 {
     $body = [
         'type' => 'about:blank',
@@ -194,24 +169,21 @@ function ja_request_header_value(array $headers, string $name): ?string
 }
 
 /**
- * Returns 'v3' when the header is missing or "3", 'v2' for "2", or throws
- * JaV3Problem for any other present value.
+ * Refuses any present X-JA-Version value other than "3" (the header value on
+ * the wire) with 400 bad_request; a missing header or "3" proceeds.
  */
-function ja_protocol_version(array $headers): string
+function ja_check_protocol_version(array $headers): void
 {
     $value = ja_request_header_value($headers, 'X-JA-Version');
-    if ($value === null || $value === '3') {
-        return 'v3';
+    if ($value !== null && $value !== '3') {
+        throw new JaProblem('Bad request', 400, 'bad_request', 'unsupported X-JA-Version value');
     }
-    if ($value === '2') {
-        return 'v2';
-    }
-    throw new JaV3Problem('Bad request', 400, 'bad_request', 'unsupported X-JA-Version value');
 }
+
 
 /**
  * Logs to the configured file, or to the SAPI error log. Details live here
- * only; clients get the generic messages of ja_error_response.
+ * only; clients get the problem details.
  */
 function ja_log(?array $config, string $event, string $detail = ''): void
 {
@@ -236,19 +208,6 @@ function ja_log(?array $config, string $event, string $detail = ''): void
 }
 
 /**
- * The error body every refusal uses. With debug enabled (development only)
- * the internal detail is exposed so setup problems are visible.
- */
-function ja_error_response(?array $config, string $message, string $detail = ''): array
-{
-    $body = ['code' => 0, 'message' => $message];
-    if (is_array($config) && !empty($config['debug']) && $detail !== '') {
-        $body['detail'] = $detail;
-    }
-    return $body;
-}
-
-/**
  * True when the site configured the authentication hook. Without it the
  * adapters refuse every write and every upload.
  */
@@ -258,25 +217,10 @@ function ja_auth_configured(array $config): bool
 }
 
 /**
- * Calls the site's auth hook. Returns one of:
- * - 'allow'
- * - 'deny'
- * - 'unauthenticated'
- * - 'missing' (no hook configured)
- *
- * PHP hook contract: true => allow, false => deny, null => unauthenticated.
- * Exceptions are treated as deny (logged). This preserves v2 boolean hooks.
- */
-function ja_auth_decision(array $config, string $method, bool $isWrite, string $operation = '', ?string $name = null): string
-{
-    return ja_auth_outcome($config, $method, $isWrite, $operation, $name)['decision'];
-}
-
-/**
  * Calls the site's auth hook once and returns its outcome plus any server
  * parameters it supplied: array{decision: string, params: array<string, mixed>}.
  * The hook may return the bare three-value form (true / false / null, the
- * pre-existing contract, which supplies nothing) or, to supply server
+ * contract, which supplies nothing) or, to supply server
  * parameter values on allow, ['allow' => true|false|null, 'params' => [...]]
  * (contract B.8). Exceptions are treated as deny (logged).
  *
@@ -294,7 +238,6 @@ function ja_auth_outcome(array $config, string $method, bool $isWrite, string $o
         'is_write' => $isWrite,
         'server' => $_SERVER,
         'headers' => ja_request_headers(),
-        // v3 context fields
         'operation' => $operation,
         'name' => $name,
         'request_id' => ja_current_request_id(),
@@ -323,42 +266,11 @@ function ja_auth_outcome(array $config, string $method, bool $isWrite, string $o
 }
 
 /**
- * v2 hook call: true allows; anything else (including a thrown error) refuses.
- */
-function ja_call_auth_hook(array $config, string $method, bool $isWrite): bool
-{
-    $hook = $config['auth']['hook'] ?? null;
-    if (!is_callable($hook)) {
-        return false;
-    }
-
-    $context = [
-        'method' => $method,
-        'is_write' => $isWrite,
-        'server' => $_SERVER,
-        'headers' => ja_request_headers(),
-    ];
-
-    try {
-        $result = $hook($context);
-        // The v3 array form carries its decision in `allow`; v2 honours the
-        // decision and ignores any supplied parameters.
-        if (is_array($result) && array_key_exists('allow', $result)) {
-            $result = $result['allow'];
-        }
-        return (bool) $result;
-    } catch (Throwable $e) {
-        ja_log($config, 'auth hook failed', $e->getMessage());
-        return false;
-    }
-}
-
-/**
- * The v3 auth gate (contract B.8): reads run without a hook; writes and
+ * The auth gate (contract B.8): reads run without a hook; writes and
  * uploads are refused (403, logged) when no hook is configured. The hook's
  * three-value result maps to allow / 403 forbidden / 401 unauthenticated.
  */
-function ja_v3_authorize(array $config, string $operation, ?string $name, ?string $method = null): array
+function ja_authorize(array $config, string $operation, ?string $name, ?string $method = null): array
 {
     // Reads normally arrive over GET, but a body read arrives over POST
     // (contract B.2.5): the caller passes the real HTTP method so the hook
@@ -370,16 +282,16 @@ function ja_v3_authorize(array $config, string $operation, ?string $name, ?strin
         return $outcome['params'];
     }
     if ($decision === 'unauthenticated') {
-        throw new JaV3Problem('Unauthenticated', 401, 'unauthenticated');
+        throw new JaProblem('Unauthenticated', 401, 'unauthenticated');
     }
     if ($decision === 'missing') {
         if ($operation === 'read') {
             return [];
         }
-        ja_log($config, 'auth hook is not configured; v3 ' . $operation . ' is refused');
-        throw new JaV3Problem('Forbidden', 403, 'forbidden', 'auth hook is not configured');
+        ja_log($config, 'auth hook is not configured; ' . $operation . ' is refused');
+        throw new JaProblem('Forbidden', 403, 'forbidden', 'auth hook is not configured');
     }
-    throw new JaV3Problem('Forbidden', 403, 'forbidden', 'auth hook denied the request');
+    throw new JaProblem('Forbidden', 403, 'forbidden', 'auth hook denied the request');
 }
 
 function ja_request_headers(): array
@@ -399,10 +311,10 @@ function ja_request_headers(): array
 
 /**
  * Runs one endpoint: loads the config, lets the handler produce
- * array{0: int, 1: array{code: int, ...}} (v2) or
- * array{0: int, 1: array, 2: string} (custom content type, used by v3).
- * Handlers catch their own expected errors; this catches the leftovers
- * (mainly configuration problems) so nothing but JSON ever leaves the endpoint.
+ * array{0: int, 1: array, 2?: string, 3?: array} (status, body, optional
+ * content type and extra headers). Handlers catch their own expected
+ * errors; this catches the leftovers (mainly configuration problems) so
+ * nothing but JSON ever leaves the endpoint.
  */
 function ja_run_endpoint(callable $handler, string $dir): void
 {
@@ -416,22 +328,14 @@ function ja_run_endpoint(callable $handler, string $dir): void
         $extraHeaders = is_array($result[3] ?? null) ? $result[3] : [];
         ja_send_json($status, $body, $contentType, $extraHeaders);
         return;
-    } catch (JaV3Problem $e) {
-        ja_log($config, 'v3 refused: ' . $e->errorCode, $e->getMessage());
-        ja_send_problem($e->status, ja_v3_error_body($config, $e->title, $e->status, $e->errorCode, $e->getMessage(), $e->step));
-        return;
-    } catch (JaError $e) {
-        ja_log($config, 'refused: ' . $e->clientMessage, $e->logDetail);
-        $status = $e->status;
-        $body = ja_error_response($config, $e->clientMessage, $e->logDetail);
-        ja_send_json($status, $body);
+    } catch (JaProblem $e) {
+        ja_log($config, 'refused: ' . $e->errorCode, $e->getMessage());
+        ja_send_problem($e->status, ja_error_body($config, $e->title, $e->status, $e->errorCode, $e->getMessage(), $e->step));
         return;
     } catch (Throwable $e) {
         $detail = get_class($e) . ': ' . $e->getMessage();
         ja_log($config, 'uncaught exception', $detail);
-        $status = 500;
-        $body = ja_error_response($config, 'server error', $detail);
-        ja_send_json($status, $body);
+        ja_send_problem(500, ja_error_body($config, 'Server error', 500, 'server_error', $detail));
         return;
     }
 }

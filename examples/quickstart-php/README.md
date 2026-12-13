@@ -30,8 +30,8 @@ and hands it this folder's `config.php`.)
 | File | What it is |
 | --- | --- |
 | `seed.php` | Creates `data.sqlite` next to it with a `users` table and five seed rows. Safe to re-run: it drops and recreates the table. |
-| `config.php` | The adapter's configuration, loaded by the adapter from the endpoint's directory: the SQLite DSN, the auth hook (see Safety), paging bounds and the v3 query allowlist (`listUsers` with a filter and page paging, `listUsersKeyset` with keyset paging, `getUser`, `insertUser`, `updateUser`). |
-| `endpoint.php` | The local endpoint: loads the adapter sources from `src/adapters/php` (referenced in place, not copied) and runs the same v2/v3 request handler `json_adapter.php` uses, with this folder's `config.php`. Served at `/endpoint.php`. |
+| `config.php` | The adapter's configuration, loaded by the adapter from the endpoint's directory: the SQLite DSN, the auth hook (see Safety), paging bounds and the query allowlist (`listUsers` with a filter and page paging, `listUsersKeyset` with keyset paging, `getUser`, `insertUser`, `updateUser`). |
+| `endpoint.php` | The local endpoint: loads the adapter sources from `src/adapters/php` (referenced in place, not copied) and runs the same request handler `json_adapter.php` uses, with this folder's `config.php`. Served at `/endpoint.php`. |
 | `index.html` | The whole page: it configures the client, lists users with a status filter and paging, adds a user, and edits a row in place. |
 | `data.sqlite` | Created by `seed.php`; git-ignored. Delete it any time and re-seed. |
 
@@ -61,7 +61,7 @@ config) do. Serve one of the other adapters and set its endpoint:
 | Classic ASP | `json_adapter.asp` | `config.asp` (see `src/adapters/asp/config.example.asp`) |
 
 Define the same query names (`listUsers`, `getUser`, `insertUser`,
-`updateUser`) in that adapter's v3 config and the unchanged page code
+`updateUser`) in that adapter's config and the unchanged page code
 works against it. The [demo site](../../site/README.md) shows each
 adapter's config side by side.
 

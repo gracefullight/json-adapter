@@ -24,7 +24,6 @@ return [
     // problems are visible here. Keep it off on a real site.
     'debug' => true,
     'log' => null,
-    'default_host' => 'main',
 
     // Auth hook: where this site's own session check goes.
     //
@@ -66,51 +65,48 @@ return [
             // is unset; see the CREATE TABLE in
             // src/adapters/php/config.example.php.
             'idempotency_table' => null,
-            'queries' => [],
         ],
     ],
 
-    // Protocol v3 queries (the client sends only name + params).
-    'v3' => [
-        'queries' => [
-            'listUsers' => [
-                'kind' => 'read',
-                'connection' => 'main',
-                'sql' => 'SELECT id, name, age, status, created_at FROM users WHERE {filters} ORDER BY id',
-                'params' => [],
-                'filters' => ['id', 'name', 'age', 'status', 'created_at'],
+    // The query allowlist (the client sends only name + params).
+    'queries' => [
+        'listUsers' => [
+            'kind' => 'read',
+            'connection' => 'main',
+            'sql' => 'SELECT id, name, age, status, created_at FROM users WHERE {filters} ORDER BY id',
+            'params' => [],
+            'filters' => ['id', 'name', 'age', 'status', 'created_at'],
+        ],
+        'listUsersKeyset' => [
+            'kind' => 'read',
+            'connection' => 'main',
+            'sql' => 'SELECT id, name, age, status, created_at FROM users WHERE {filters}',
+            'params' => [],
+            'filters' => ['id', 'name', 'age', 'status', 'created_at'],
+            // Keyset columns must be NOT NULL and together unique:
+            // created_at, then the primary key.
+            'keyset' => [
+                ['column' => 'created_at', 'order' => 'desc'],
+                ['column' => 'id', 'order' => 'desc'],
             ],
-            'listUsersKeyset' => [
-                'kind' => 'read',
-                'connection' => 'main',
-                'sql' => 'SELECT id, name, age, status, created_at FROM users WHERE {filters}',
-                'params' => [],
-                'filters' => ['id', 'name', 'age', 'status', 'created_at'],
-                // Keyset columns must be NOT NULL and together unique:
-                // created_at, then the primary key.
-                'keyset' => [
-                    ['column' => 'created_at', 'order' => 'desc'],
-                    ['column' => 'id', 'order' => 'desc'],
-                ],
-            ],
-            'getUser' => [
-                'kind' => 'read',
-                'connection' => 'main',
-                'sql' => 'SELECT id, name, age, status, created_at FROM users WHERE id = :id',
-                'params' => ['id'],
-            ],
-            'insertUser' => [
-                'kind' => 'write',
-                'connection' => 'main',
-                'sql' => "INSERT INTO users (name, age, status, created_at) VALUES (:name, :age, 'active', date('now'))",
-                'params' => ['name', 'age'],
-            ],
-            'updateUser' => [
-                'kind' => 'write',
-                'connection' => 'main',
-                'sql' => 'UPDATE users SET name = :name, age = :age WHERE id = :id',
-                'params' => ['name', 'age', 'id'],
-            ],
+        ],
+        'getUser' => [
+            'kind' => 'read',
+            'connection' => 'main',
+            'sql' => 'SELECT id, name, age, status, created_at FROM users WHERE id = :id',
+            'params' => ['id'],
+        ],
+        'insertUser' => [
+            'kind' => 'write',
+            'connection' => 'main',
+            'sql' => "INSERT INTO users (name, age, status, created_at) VALUES (:name, :age, 'active', date('now'))",
+            'params' => ['name', 'age'],
+        ],
+        'updateUser' => [
+            'kind' => 'write',
+            'connection' => 'main',
+            'sql' => 'UPDATE users SET name = :name, age = :age WHERE id = :id',
+            'params' => ['name', 'age', 'id'],
         ],
     ],
 

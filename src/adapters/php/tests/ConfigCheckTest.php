@@ -6,19 +6,19 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * The v3 configuration check (docs/backend-contract.md, Part B "configuration
+ * The configuration check (docs/backend-contract.md, Part B "configuration
  * check"): one failing case per rule, the complete list from a broken
  * config, none from a valid one, and a broken query not stopping a valid
  * one from being served. The command-line script's exit code is covered
  * here too (PHP: the script's exit code).
  */
-final class V3ConfigCheckTest extends TestCase
+final class ConfigCheckTest extends TestCase
 {
     private string $dbFile;
 
     protected function setUp(): void
     {
-        $this->dbFile = (string) tempnam(sys_get_temp_dir(), 'ja_v3_check_db_');
+        $this->dbFile = (string) tempnam(sys_get_temp_dir(), 'ja_check_db_');
         $pdo = new PDO('sqlite:' . $this->dbFile);
         $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
         $pdo->exec('CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, age INTEGER)');
@@ -45,33 +45,31 @@ final class V3ConfigCheckTest extends TestCase
                     'idempotency_table' => 'ja_idempotency_keys',
                 ],
             ],
-            'v3' => [
-                'queries' => [
-                    'getUser' => [
-                        'kind' => 'read',
-                        'connection' => 'main',
-                        'sql' => 'SELECT id, name FROM users WHERE id = :id',
-                        'params' => ['id'],
-                    ],
-                    'listUsers' => [
-                        'kind' => 'read',
-                        'connection' => 'main',
-                        'sql' => 'SELECT id, name FROM users WHERE {filters} ORDER BY id',
-                        'params' => [],
-                        'filters' => ['id', 'name', 'age'],
-                    ],
-                    'castUser' => [
-                        'kind' => 'read',
-                        'connection' => 'main',
-                        'sql' => 'SELECT id, name FROM users WHERE age > :age AND CAST(age AS TEXT) = CAST(:ageText AS TEXT)',
-                        'params' => ['age', 'ageText'],
-                    ],
-                    'insertUser' => [
-                        'kind' => 'write',
-                        'connection' => 'main',
-                        'sql' => 'INSERT INTO users (name, age) VALUES (:name, :age)',
-                        'params' => ['name', 'age'],
-                    ],
+            'queries' => [
+                'getUser' => [
+                    'kind' => 'read',
+                    'connection' => 'main',
+                    'sql' => 'SELECT id, name FROM users WHERE id = :id',
+                    'params' => ['id'],
+                ],
+                'listUsers' => [
+                    'kind' => 'read',
+                    'connection' => 'main',
+                    'sql' => 'SELECT id, name FROM users WHERE {filters} ORDER BY id',
+                    'params' => [],
+                    'filters' => ['id', 'name', 'age'],
+                ],
+                'castUser' => [
+                    'kind' => 'read',
+                    'connection' => 'main',
+                    'sql' => 'SELECT id, name FROM users WHERE age > :age AND CAST(age AS TEXT) = CAST(:ageText AS TEXT)',
+                    'params' => ['age', 'ageText'],
+                ],
+                'insertUser' => [
+                    'kind' => 'write',
+                    'connection' => 'main',
+                    'sql' => 'INSERT INTO users (name, age) VALUES (:name, :age)',
+                    'params' => ['name', 'age'],
                 ],
             ],
         ];
@@ -79,7 +77,7 @@ final class V3ConfigCheckTest extends TestCase
 
     private function problemsFor(array $mutated): array
     {
-        return ja_v3_check_config($mutated);
+        return ja_check_config($mutated);
     }
 
     public function testValidConfigReturnsNoProblems(): void
@@ -93,84 +91,84 @@ final class V3ConfigCheckTest extends TestCase
         return [
             'kind is neither read nor write' => [
                 static function (array $config): array {
-                    $config['v3']['queries']['getUser']['kind'] = 'delete';
+                    $config['queries']['getUser']['kind'] = 'delete';
                     return $config;
                 },
                 'getUser: kind must be read or write.',
             ],
             'sql is missing' => [
                 static function (array $config): array {
-                    $config['v3']['queries']['getUser']['sql'] = '';
+                    $config['queries']['getUser']['sql'] = '';
                     return $config;
                 },
                 'getUser: sql is missing or empty.',
             ],
             'connection does not exist' => [
                 static function (array $config): array {
-                    $config['v3']['queries']['getUser']['connection'] = 'missing';
+                    $config['queries']['getUser']['connection'] = 'missing';
                     return $config;
                 },
                 'getUser: the connection it names does not exist.',
             ],
             'timeout zero' => [
                 static function (array $config): array {
-                    $config['v3']['queries']['getUser']['timeout'] = 0;
+                    $config['queries']['getUser']['timeout'] = 0;
                     return $config;
                 },
                 'getUser: timeout must be a positive integer in whole seconds.',
             ],
             'timeout fractional' => [
                 static function (array $config): array {
-                    $config['v3']['queries']['getUser']['timeout'] = 1.5;
+                    $config['queries']['getUser']['timeout'] = 1.5;
                     return $config;
                 },
                 'getUser: timeout must be a positive integer in whole seconds.',
             ],
             'timeout negative' => [
                 static function (array $config): array {
-                    $config['v3']['queries']['getUser']['timeout'] = -5;
+                    $config['queries']['getUser']['timeout'] = -5;
                     return $config;
                 },
                 'getUser: timeout must be a positive integer in whole seconds.',
             ],
             'timeout not enforced on sqlite' => [
                 static function (array $config): array {
-                    $config['v3']['queries']['getUser']['timeout'] = 10;
+                    $config['queries']['getUser']['timeout'] = 10;
                     return $config;
                 },
                 'getUser: timeout is not enforced on the sqlite PDO driver (only pgsql, mysql SELECTs and sqlsrv enforce a limit).',
             ],
             'default timeout invalid' => [
                 static function (array $config): array {
-                    $config['v3']['query_timeout'] = 'soon';
+                    $config['query_timeout'] = 'soon';
                     return $config;
                 },
-                'the configured default query timeout (v3.query_timeout) must be a positive integer in whole seconds.',
+                'the configured default query timeout (query_timeout) must be a positive integer in whole seconds.',
             ],
             'undeclared placeholder' => [
                 static function (array $config): array {
-                    $config['v3']['queries']['getUser']['sql'] = 'SELECT id FROM users WHERE id = :id AND age = :age';
+                    $config['queries']['getUser']['sql'] = 'SELECT id FROM users WHERE id = :id AND age = :age';
                     return $config;
                 },
                 'getUser: placeholder :age is not declared.',
             ],
             'declared parameter unused' => [
                 static function (array $config): array {
-                    $config['v3']['queries']['getUser']['params'] = ['id', 'age'];
+                    $config['queries']['getUser']['params'] = ['id', 'age'];
                     return $config;
                 },
                 'getUser: declared parameter age is not used in the sql.',
             ],
             'keyset on a write query' => [
                 static function (array $config): array {
-                    $config['v3']['queries']['insertUser']['keyset'] = [['column' => 'id', 'order' => 'asc']];
+                    $config['queries']['insertUser']['keyset'] = [['column' => 'id', 'order' => 'asc']];
                     return $config;
                 },
                 'insertUser: a write query must not declare a keyset.',
             ],
             'keyset with too many columns' => [
                 static function (array $config): array {
-                    $config['v3']['queries']['listUsers']['keyset'] = [
+                    $config['queries']['listUsers']['keyset'] = [
                         ['column' => 'id', 'order' => 'asc'],
                         ['column' => 'name', 'order' => 'asc'],
                         ['column' => 'age', 'order' => 'asc'],
@@ -182,14 +180,14 @@ final class V3ConfigCheckTest extends TestCase
             ],
             'keyset column is not an identifier' => [
                 static function (array $config): array {
-                    $config['v3']['queries']['listUsers']['keyset'] = [['column' => 'id; DROP TABLE users', 'order' => 'asc']];
+                    $config['queries']['listUsers']['keyset'] = [['column' => 'id; DROP TABLE users', 'order' => 'asc']];
                     return $config;
                 },
                 'listUsers: a keyset column is not a valid identifier.',
             ],
             'keyset column repeated' => [
                 static function (array $config): array {
-                    $config['v3']['queries']['listUsers']['keyset'] = [
+                    $config['queries']['listUsers']['keyset'] = [
                         ['column' => 'age', 'order' => 'asc'],
                         ['column' => 'age', 'order' => 'desc'],
                     ];
@@ -199,21 +197,21 @@ final class V3ConfigCheckTest extends TestCase
             ],
             'keyset order is invalid' => [
                 static function (array $config): array {
-                    $config['v3']['queries']['listUsers']['keyset'] = [['column' => 'age', 'order' => 'up']];
+                    $config['queries']['listUsers']['keyset'] = [['column' => 'age', 'order' => 'up']];
                     return $config;
                 },
                 'listUsers: keyset column age must declare order asc or desc.',
             ],
             'server parameter also a client parameter' => [
                 static function (array $config): array {
-                    $config['v3']['queries']['getUser']['server_params'] = ['id'];
+                    $config['queries']['getUser']['server_params'] = ['id'];
                     return $config;
                 },
                 'getUser: server parameter id is also declared as a client parameter.',
             ],
             'array parameter outside params' => [
                 static function (array $config): array {
-                    $config['v3']['queries']['getUser']['array_params'] = ['age'];
+                    $config['queries']['getUser']['array_params'] = ['age'];
                     return $config;
                 },
                 'getUser: array parameter age is not a declared client parameter.',
@@ -222,83 +220,83 @@ final class V3ConfigCheckTest extends TestCase
                 static function (array $config): array {
                     // The name sits in all three lists: the server-overlap
                     // problem is reported alongside the array-in-server one.
-                    $config['v3']['queries']['getUser']['array_params'] = ['id'];
-                    $config['v3']['queries']['getUser']['server_params'] = ['id'];
+                    $config['queries']['getUser']['array_params'] = ['id'];
+                    $config['queries']['getUser']['server_params'] = ['id'];
                     return $config;
                 },
                 'getUser: array parameter id is also declared as a server parameter.',
             ],
             'write with a filters marker' => [
                 static function (array $config): array {
-                    $config['v3']['queries']['insertUser']['sql'] = 'INSERT INTO users (name, age) VALUES (:name, :age) WHERE {filters}';
+                    $config['queries']['insertUser']['sql'] = 'INSERT INTO users (name, age) VALUES (:name, :age) WHERE {filters}';
                     return $config;
                 },
                 'insertUser: a write query must not contain a {filters} marker.',
             ],
             'read lists filter columns without a marker' => [
                 static function (array $config): array {
-                    $config['v3']['queries']['listUsers']['sql'] = 'SELECT id, name FROM users ORDER BY id';
+                    $config['queries']['listUsers']['sql'] = 'SELECT id, name FROM users ORDER BY id';
                     return $config;
                 },
                 'listUsers: a read that lists filter columns must contain exactly one {filters} marker.',
             ],
             'read with two markers and filter columns' => [
                 static function (array $config): array {
-                    $config['v3']['queries']['listUsers']['sql'] = 'SELECT id, name FROM users WHERE {filters} AND {filters}';
+                    $config['queries']['listUsers']['sql'] = 'SELECT id, name FROM users WHERE {filters} AND {filters}';
                     return $config;
                 },
                 'listUsers: a read that lists filter columns must contain exactly one {filters} marker.',
             ],
             'read with a marker but no filter columns' => [
                 static function (array $config): array {
-                    $config['v3']['queries']['listUsers']['filters'] = [];
+                    $config['queries']['listUsers']['filters'] = [];
                     return $config;
                 },
                 'listUsers: a read with a {filters} marker must list at least one filter column.',
             ],
             'invalid filter column' => [
                 static function (array $config): array {
-                    $config['v3']['queries']['listUsers']['filters'] = ['id', 'name; DROP TABLE users'];
+                    $config['queries']['listUsers']['filters'] = ['id', 'name; DROP TABLE users'];
                     return $config;
                 },
                 'listUsers: filter column name; DROP TABLE users is not a valid identifier.',
             ],
             'reserved ja_f name' => [
                 static function (array $config): array {
-                    $config['v3']['queries']['getUser']['sql'] = 'SELECT id FROM users WHERE id = :ja_f0';
-                    $config['v3']['queries']['getUser']['params'] = ['ja_f0'];
+                    $config['queries']['getUser']['sql'] = 'SELECT id FROM users WHERE id = :ja_f0';
+                    $config['queries']['getUser']['params'] = ['ja_f0'];
                     return $config;
                 },
                 'getUser: parameter ja_f0 collides with a name the engine generates.',
             ],
             'reserved ja_limit name' => [
                 static function (array $config): array {
-                    $config['v3']['queries']['getUser']['sql'] = 'SELECT id FROM users WHERE id = :ja_limit';
-                    $config['v3']['queries']['getUser']['params'] = ['ja_limit'];
+                    $config['queries']['getUser']['sql'] = 'SELECT id FROM users WHERE id = :ja_limit';
+                    $config['queries']['getUser']['params'] = ['ja_limit'];
                     return $config;
                 },
                 'getUser: parameter ja_limit collides with a name the engine generates.',
             ],
             'reserved ja_offset name' => [
                 static function (array $config): array {
-                    $config['v3']['queries']['getUser']['sql'] = 'SELECT id FROM users WHERE id = :ja_offset';
-                    $config['v3']['queries']['getUser']['params'] = ['ja_offset'];
+                    $config['queries']['getUser']['sql'] = 'SELECT id FROM users WHERE id = :ja_offset';
+                    $config['queries']['getUser']['params'] = ['ja_offset'];
                     return $config;
                 },
                 'getUser: parameter ja_offset collides with a name the engine generates.',
             ],
             'reserved ja_a name' => [
                 static function (array $config): array {
-                    $config['v3']['queries']['getUser']['sql'] = 'SELECT id FROM users WHERE id = :ja_a1_0';
-                    $config['v3']['queries']['getUser']['params'] = ['ja_a1_0'];
+                    $config['queries']['getUser']['sql'] = 'SELECT id FROM users WHERE id = :ja_a1_0';
+                    $config['queries']['getUser']['params'] = ['ja_a1_0'];
                     return $config;
                 },
                 'getUser: parameter ja_a1_0 collides with a name the engine generates.',
             ],
             'reserved ja_k name' => [
                 static function (array $config): array {
-                    $config['v3']['queries']['getUser']['sql'] = 'SELECT id FROM users WHERE id = :ja_k0_1';
-                    $config['v3']['queries']['getUser']['params'] = ['ja_k0_1'];
+                    $config['queries']['getUser']['sql'] = 'SELECT id FROM users WHERE id = :ja_k0_1';
+                    $config['queries']['getUser']['params'] = ['ja_k0_1'];
                     return $config;
                 },
                 'getUser: parameter ja_k0_1 collides with a name the engine generates.',
@@ -330,16 +328,16 @@ final class V3ConfigCheckTest extends TestCase
     public function testDoubleColonCastIsNotAPlaceholder(): void
     {
         $config = $this->validConfig();
-        $config['v3']['queries']['getUser']['sql'] = "SELECT id, (age::text) AS age_text FROM users WHERE id = :id";
+        $config['queries']['getUser']['sql'] = "SELECT id, (age::text) AS age_text FROM users WHERE id = :id";
         self::assertSame([], $this->problemsFor($config));
     }
 
     public function testSeveralProblemsReturnAllOfThem(): void
     {
         $config = $this->validConfig();
-        $config['v3']['queries']['getUser']['connection'] = 'missing';
-        $config['v3']['queries']['getUser']['sql'] = 'SELECT id FROM users WHERE id = :id AND age = :age';
-        $config['v3']['queries']['insertUser']['sql'] = 'INSERT INTO users (name, age) VALUES (:name, :age) WHERE {filters}';
+        $config['queries']['getUser']['connection'] = 'missing';
+        $config['queries']['getUser']['sql'] = 'SELECT id FROM users WHERE id = :id AND age = :age';
+        $config['queries']['insertUser']['sql'] = 'INSERT INTO users (name, age) VALUES (:name, :age) WHERE {filters}';
         $config['hosts']['main']['idempotency_table'] = 'bad table';
 
         $problems = $this->problemsFor($config);
@@ -353,7 +351,7 @@ final class V3ConfigCheckTest extends TestCase
     public function testBrokenQueryDoesNotStopAValidOneFromBeingServed(): void
     {
         $config = $this->validConfig();
-        $config['v3']['queries']['broken'] = [
+        $config['queries']['broken'] = [
             'kind' => 'read',
             'connection' => 'main',
             'sql' => 'SELECT id FROM users WHERE id = :id AND age = :undeclared',
@@ -361,12 +359,12 @@ final class V3ConfigCheckTest extends TestCase
         ];
 
         // The valid neighbour still serves...
-        [$status, $body] = ja_handle_query_v3($config, 'GET', ['name' => 'getUser', 'params' => '{"id":1}']);
+        [$status, $body] = ja_handle_query($config, 'GET', ['name' => 'getUser', 'params' => '{"id":1}']);
         self::assertSame(200, $status);
         self::assertSame('alice', $body['data'][0]['name']);
 
         // ...and the broken query still answers its existing 500.
-        [$status, $body] = ja_handle_query_v3($config, 'GET', ['name' => 'broken', 'params' => '{"id":1}']);
+        [$status, $body] = ja_handle_query($config, 'GET', ['name' => 'broken', 'params' => '{"id":1}']);
         self::assertSame(500, $status);
         self::assertSame('server_error', $body['code']);
 
@@ -384,8 +382,8 @@ final class V3ConfigCheckTest extends TestCase
     public function testCheckScriptExitsNonZeroAndPrintsProblems(): void
     {
         $config = $this->validConfig();
-        $config['v3']['queries']['getUser']['connection'] = 'missing';
-        $config['v3']['queries']['insertUser']['sql'] = 'INSERT INTO users (name, age) VALUES (:name, :age) WHERE {filters}';
+        $config['queries']['getUser']['connection'] = 'missing';
+        $config['queries']['insertUser']['sql'] = 'INSERT INTO users (name, age) VALUES (:name, :age) WHERE {filters}';
         $path = $this->writeConfigFile($config);
 
         [$output, $exitCode] = $this->runCheckScript($path);
@@ -402,7 +400,7 @@ final class V3ConfigCheckTest extends TestCase
 
     public function testManifestQueryServesAndValidatesLikeAnInlineOne(): void
     {
-        // Contract B.3.2: a manifest-only query loads through v3.manifest,
+        // Contract B.3.2: a manifest-only query loads through manifest,
         // serves, and is checked with the same rules (here: a broken
         // manifest query is reported and answers 500, its valid neighbour
         // in the same file still serves).
@@ -426,13 +424,13 @@ final class V3ConfigCheckTest extends TestCase
             ],
         ]));
         $config = $this->validConfig();
-        $config['v3']['manifest'] = $manifestPath;
+        $config['manifest'] = $manifestPath;
 
-        [$status, $body] = ja_handle_query_v3($config, 'GET', ['name' => 'manifestUser', 'params' => '{"id":1}']);
+        [$status, $body] = ja_handle_query($config, 'GET', ['name' => 'manifestUser', 'params' => '{"id":1}']);
         self::assertSame(200, $status);
         self::assertSame('alice', $body['data'][0]['name']);
 
-        [$status, $body] = ja_handle_query_v3($config, 'GET', ['name' => 'manifestBroken', 'params' => '{"id":1}']);
+        [$status, $body] = ja_handle_query($config, 'GET', ['name' => 'manifestBroken', 'params' => '{"id":1}']);
         self::assertSame(500, $status);
         self::assertSame('server_error', $body['code']);
 
@@ -455,9 +453,9 @@ final class V3ConfigCheckTest extends TestCase
             ],
         ]));
         $config = $this->validConfig();
-        $config['v3']['manifest'] = $manifestPath;
+        $config['manifest'] = $manifestPath;
 
-        [$status, $body] = ja_handle_query_v3($config, 'GET', ['name' => 'getUser', 'params' => '{"id":1}']);
+        [$status, $body] = ja_handle_query($config, 'GET', ['name' => 'getUser', 'params' => '{"id":1}']);
         self::assertSame(500, $status);
         self::assertSame('server_error', $body['code']);
 
@@ -469,17 +467,17 @@ final class V3ConfigCheckTest extends TestCase
     public function testMissingManifestIsReportedAndInlineQueriesStillServe(): void
     {
         $config = $this->validConfig();
-        $config['v3']['manifest'] = sys_get_temp_dir() . '/ja_no_such_manifest_' . bin2hex(random_bytes(4)) . '.json';
+        $config['manifest'] = sys_get_temp_dir() . '/ja_no_such_manifest_' . bin2hex(random_bytes(4)) . '.json';
 
         $problems = $this->problemsFor($config);
         self::assertNotEmpty($problems);
         self::assertStringContainsString('could not be read', implode("\n", $problems));
 
-        [$status, $body] = ja_handle_query_v3($config, 'GET', ['name' => 'getUser', 'params' => '{"id":1}']);
+        [$status, $body] = ja_handle_query($config, 'GET', ['name' => 'getUser', 'params' => '{"id":1}']);
         self::assertSame(200, $status);
         self::assertSame('alice', $body['data'][0]['name']);
 
-        [$status, $body] = ja_handle_query_v3($config, 'GET', ['name' => 'manifestOnly', 'params' => '{}']);
+        [$status, $body] = ja_handle_query($config, 'GET', ['name' => 'manifestOnly', 'params' => '{}']);
         self::assertSame(404, $status);
         self::assertSame('unknown_query', $body['code']);
     }
@@ -489,14 +487,58 @@ final class V3ConfigCheckTest extends TestCase
         $manifestPath = (string) tempnam(sys_get_temp_dir(), 'ja_manifest_') . '.json';
         file_put_contents($manifestPath, 'not json {');
         $config = $this->validConfig();
-        $config['v3']['manifest'] = $manifestPath;
+        $config['manifest'] = $manifestPath;
 
         $problems = $this->problemsFor($config);
         self::assertStringContainsString('is not valid JSON', implode("\n", $problems));
 
-        [$status] = ja_handle_query_v3($config, 'GET', ['name' => 'getUser', 'params' => '{"id":1}']);
+        [$status] = ja_handle_query($config, 'GET', ['name' => 'getUser', 'params' => '{"id":1}']);
         self::assertSame(200, $status);
         @unlink($manifestPath);
+    }
+
+    public function testLeftoverV3BlockIsReported(): void
+    {
+        $config = $this->validConfig();
+        $config['v3'] = ['queries' => []];
+
+        self::assertContains(
+            'the v3 block is no longer read: move its contents to the top level.',
+            $this->problemsFor($config),
+        );
+    }
+
+    public function testLegacySettingsAreReported(): void
+    {
+        $config = $this->validConfig();
+        $config['default_host'] = 'main';
+        $config['hosts']['main']['queries'] = [
+            'legacyWrite' => [
+                'sql' => 'INSERT INTO users (name, age) VALUES (?, ?)',
+                'write' => true,
+            ],
+            'legacyRead' => [
+                'sql' => 'SELECT id FROM users WHERE id = ?',
+            ],
+        ];
+
+        $problems = $this->problemsFor($config);
+        self::assertContains('2.x settings are no longer supported: default_host.', $problems);
+        self::assertContains('2.x settings are no longer supported: query legacyWrite on connection main.', $problems);
+        self::assertContains('2.x settings are no longer supported: query legacyRead on connection main.', $problems);
+    }
+
+    public function testCheckScriptReportsLegacySettings(): void
+    {
+        $config = $this->validConfig();
+        $config['v3'] = ['queries' => []];
+        $config['default_host'] = 'main';
+        $path = $this->writeConfigFile($config);
+
+        [$output, $exitCode] = $this->runCheckScript($path);
+        self::assertSame(1, $exitCode, $output);
+        self::assertStringContainsString('the v3 block is no longer read: move its contents to the top level.', $output);
+        self::assertStringContainsString('2.x settings are no longer supported: default_host.', $output);
     }
 
     private function writeConfigFile(array $config): string

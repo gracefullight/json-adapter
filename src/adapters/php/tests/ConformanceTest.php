@@ -6,7 +6,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Shared protocol v3 conformance suite (conformance/ at the repository root):
+ * Shared protocol conformance suite (conformance/ at the repository root):
  * one language-neutral fixture (conformance/fixture.json) and one JSON file
  * per case (conformance/cases/*.json), run here against the PHP adapter in
  * process, in the existing php CI job. The database is reseeded from the
@@ -18,11 +18,11 @@ use PHPUnit\Framework\TestCase;
  * / {"$matcher":"generatedUrl"} match the server-generated upload name/path
  * (contract B.9); {"$matcher":"keysetCursor",...} checks a minted keyset cursor decodes to the expected values (contract B.6);
  * {"$matcher":"problem",...} is still understood but no case
- * uses it. Upload cases run in process through ja_handle_upload /
- * ja_handle_upload_v3 with the fixture's upload policy, stored into a per-run
+ * uses it. Upload cases run in process through ja_handle_upload with the
+ * fixture's upload policy, stored into a per-run
  * scratch directory removed in tearDown.
  */
-final class V3ConformanceTest extends TestCase
+final class ConformanceTest extends TestCase
 {
     private string $dbFile;
 
@@ -175,17 +175,12 @@ final class V3ConformanceTest extends TestCase
             if (($connection['idempotency_table'] ?? null) !== null) {
                 $host['idempotency_table'] = $connection['idempotency_table'];
             }
-            // v2 host queries mirror the v3 reads so the version-selection
-            // case (03-version-2) answers through the legacy path.
-            $host['queries'] = [
-                'v2GetUser' => ['sql' => 'SELECT id, name, age, status FROM users WHERE id = ?', 'filters' => ['id', 'name', 'age', 'status']],
-            ];
             $hosts[$name] = $host;
         }
 
         // The shared manifest (contract B.3.2): the fixture's queries live
         // in conformance/manifest.json and load through the adapter's own
-        // `v3.manifest` support, so the suite proves every adapter reads
+        // `manifest` support, so the suite proves every adapter reads
         // the same file the same way. The fixture's `inline_queries` are
         // the one declared-inline set (case 140's duplicate probe): every
         // other query comes only from the manifest.
@@ -249,7 +244,6 @@ final class V3ConformanceTest extends TestCase
         return [
             'debug' => $this->fixture['debug'] ?? false,
             'log' => null,
-            'default_host' => 'main',
             'auth' => ['hook' => $hook],
             'paging' => [
                 'default_size' => $this->fixture['paging']['default_size'],
@@ -257,7 +251,8 @@ final class V3ConformanceTest extends TestCase
             ],
             'filters' => ['max_in_values' => $this->fixture['filters']['max_in_values']],
             'hosts' => $hosts,
-            'v3' => ['queries' => $queries, 'manifest' => $manifestPath],
+            'queries' => $queries,
+            'manifest' => $manifestPath,
             'uploads' => $uploadConfig,
         ];
     }
@@ -312,7 +307,7 @@ final class V3ConformanceTest extends TestCase
     /**
      * Runs one case request against the adapter in process, the same dispatch
      * json_adapter.php performs: version selection from the request headers,
-     * then the v3 handler (or the v2 handler for a v2 case).
+     * then the handler.
      *
      * @return array{0: int, 1: array, 2: string, 3: array<string, string>}
      */
@@ -338,32 +333,26 @@ final class V3ConformanceTest extends TestCase
                 $versionHeaders['X-JA-Version'] = (string) $headers['X-JA-Version'];
             }
             try {
-                $version = ja_protocol_version($versionHeaders);
-            } catch (JaV3Problem $e) {
-                return [$e->status, ja_v3_error_body($config, $e->title, $e->status, $e->errorCode, $e->getMessage(), $e->step), 'application/problem+json; charset=utf-8', []];
+                ja_check_protocol_version($versionHeaders);
+            } catch (JaProblem $e) {
+                return [$e->status, ja_error_body($config, $e->title, $e->status, $e->errorCode, $e->getMessage(), $e->step), 'application/problem+json; charset=utf-8', []];
             }
 
             if (isset($request['upload']) || $this->isUploadRequest($request)) {
-                return $this->dispatchUpload($config, $version, $method, $request, $headers);
-            }
-
-            if ($version === 'v2') {
-                $payload = $this->v2Payload($request);
-                [$v2Status, $v2Body] = ja_handle_query($config, $method, $payload);
-                return [$v2Status, $v2Body, 'application/json; charset=utf-8', []];
+                return $this->dispatchUpload($config, $method, $request, $headers);
             }
 
             $key = $headers['Idempotency-Key'] ?? null;
             $requestId = $headers['X-Request-Id'] ?? null;
             if ($method === 'GET') {
                 $query = $this->buildQuery($request);
-                [$status, $body, $contentType, $extra] = ja_handle_query_v3($config, $method, $query, null, null, null, $requestId !== null ? (string) $requestId : null) + [2 => 'application/json; charset=utf-8', 3 => []];
+                [$status, $body, $contentType, $extra] = ja_handle_query($config, $method, $query, null, null, null, $requestId !== null ? (string) $requestId : null) + [2 => 'application/json; charset=utf-8', 3 => []];
                 return [$status, $body, $contentType, $this->lowercaseHeaders($extra)];
             }
 
             $rawBody = json_encode($request['body'] ?? new stdClass());
             $contentType = $headers['Content-Type'] ?? 'application/json; charset=utf-8';
-            [$status, $body, $responseType, $extra] = ja_handle_query_v3($config, $method, [], $rawBody, $contentType, $key !== null ? (string) $key : null, $requestId !== null ? (string) $requestId : null) + [2 => 'application/json; charset=utf-8', 3 => []];
+            [$status, $body, $responseType, $extra] = ja_handle_query($config, $method, [], $rawBody, $contentType, $key !== null ? (string) $key : null, $requestId !== null ? (string) $requestId : null) + [2 => 'application/json; charset=utf-8', 3 => []];
             return [$status, $body, $responseType, $this->lowercaseHeaders($extra)];
         } finally {
             if ($previousHeaders === null) {
@@ -399,32 +388,25 @@ final class V3ConformanceTest extends TestCase
 
     /**
      * Runs one upload case in process through the upload handler,
-     * mirroring upload.php's dispatch: v3 gets the problem mapping, v2 the
-     * legacy envelope. The multipart body is built from the case's fields
+     * mirroring upload.php's dispatch. The multipart body is built from the case's fields
      * and file part (bytes_base64 or a named fixture under
      * conformance/files), written to a temp file so the handler stores a
      * regular file exactly like the per-adapter upload tests.
      *
      * @return array{0: int, 1: array, 2: string, 3: array<string, string>}
      */
-    private function dispatchUpload(array $config, string $version, string $method, array $request, array $headers): array
+    private function dispatchUpload(array $config, string $method, array $request, array $headers): array
     {
         $key = $headers['Idempotency-Key'] ?? null;
-        if ($version === 'v3' && $method !== 'POST') {
-            $problem = new JaV3Problem('Wrong method', 405, 'wrong_method', 'upload requires POST');
-            return [$problem->status, ja_v3_error_body($config, $problem->title, $problem->status, $problem->errorCode, $problem->getMessage(), $problem->step), 'application/problem+json; charset=utf-8', []];
-        }
-        if ($version === 'v2' && $method !== 'POST') {
-            return [405, ja_error_response($config, 'method not allowed'), 'application/json; charset=utf-8', []];
+        if ($method !== 'POST') {
+            $problem = new JaProblem('Wrong method', 405, 'wrong_method', 'upload requires POST');
+            return [$problem->status, ja_error_body($config, $problem->title, $problem->status, $problem->errorCode, $problem->getMessage(), $problem->step), 'application/problem+json; charset=utf-8', []];
         }
 
         if (!isset($request['upload'])) {
             // Not multipart (case 81): the endpoint never sees a file part.
-            if ($version === 'v3') {
-                $problem = new JaV3Problem('Bad request', 400, 'bad_request', 'missing multipart boundary');
-                return [$problem->status, ja_v3_error_body($config, $problem->title, $problem->status, $problem->errorCode, $problem->getMessage(), $problem->step), 'application/problem+json; charset=utf-8', []];
-            }
-            return [200, ja_error_response($config, 'upload refused'), 'application/json; charset=utf-8', []];
+            $problem = new JaProblem('Bad request', 400, 'bad_request', 'missing multipart boundary');
+            return [$problem->status, ja_error_body($config, $problem->title, $problem->status, $problem->errorCode, $problem->getMessage(), $problem->step), 'application/problem+json; charset=utf-8', []];
         }
 
         // The auth header the hook reads must reach ja_request_headers(),
@@ -441,13 +423,9 @@ final class V3ConformanceTest extends TestCase
                 $post[(string) $fieldName] = (string) $fieldValue;
             }
             [$files, $tmpFiles] = $this->uploadFiles($upload['file'] ?? null);
-            if ($version === 'v3') {
-                $requestId = $headers['X-Request-Id'] ?? null;
-                [$status, $body, $contentType, $extra] = ja_handle_upload_v3($config, $files, $post, false, $key !== null ? (string) $key : null, $requestId !== null ? (string) $requestId : null) + [2 => 'application/json; charset=utf-8', 3 => []];
-                return [$status, $body, $contentType, $this->lowercaseHeaders($extra)];
-            }
-            [$status, $body] = ja_handle_upload($config, $files, $post, false);
-            return [$status, $body, 'application/json; charset=utf-8', []];
+            $requestId = $headers['X-Request-Id'] ?? null;
+            [$status, $body, $contentType, $extra] = ja_handle_upload($config, $files, $post, false, $key !== null ? (string) $key : null, $requestId !== null ? (string) $requestId : null) + [2 => 'application/json; charset=utf-8', 3 => []];
+            return [$status, $body, $contentType, $this->lowercaseHeaders($extra)];
         } finally {
             foreach ($tmpFiles as $tmpFile) {
                 @unlink($tmpFile);
@@ -564,26 +542,6 @@ final class V3ConformanceTest extends TestCase
             }
         }
         return $query;
-    }
-
-    /** v2 wire payload the way the endpoint parses it (03-version-2.json). */
-    private function v2Payload(array $request): array
-    {
-        $query = $request['query'] ?? [];
-        $payload = [
-            'ja_host' => $query['ja_host'] ?? 'main',
-            'ja_type' => $query['ja_type'] ?? 'getDBFunc',
-            'ja_name' => $query['ja_name'] ?? null,
-        ];
-        if (isset($query['ja_param'])) {
-            $payload['ja_param'] = $query['ja_param'];
-        }
-        if (isset($query['ja_param[]'])) {
-            // The $.param shape a real v2 client sends; the in-process
-            // payload is the parsed list.
-            $payload['ja_param'] = [$query['ja_param[]']];
-        }
-        return $payload;
     }
 
     private function lowercaseHeaders(array $headers): array
