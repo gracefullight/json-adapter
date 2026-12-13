@@ -12,7 +12,7 @@ use Symfony\Component\Yaml\Yaml;
  * response schema the spec declares for their operation, so a change to
  * either side turns red here.
  */
-final class OpenApiConformanceTest extends TestCase
+final class OpenApiV3ConformanceTest extends TestCase
 {
     private string $dbFile;
 
