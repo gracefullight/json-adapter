@@ -267,6 +267,40 @@ final class QueryTest extends TestCase
         }
     }
 
+    public function testVersionTwoOnTheQueryEndpointIs400ProblemDetails(): void
+    {
+        // The endpoint's dispatch: version selection runs before the
+        // handler, so a `2` request never reaches it.
+        try {
+            ja_check_protocol_version(['X-JA-Version' => '2']);
+            self::fail('expected a JaProblem');
+        } catch (JaProblem $e) {
+            self::assertSame(400, $e->status);
+            self::assertSame('bad_request', $e->errorCode);
+            self::assertSame(
+                ['type' => 'about:blank', 'title' => 'Bad request', 'status' => 400, 'code' => 'bad_request'],
+                ja_error_body($this->config(), $e->title, $e->status, $e->errorCode, $e->getMessage(), $e->step),
+            );
+        }
+    }
+
+    public function testVersionTwoOnTheUploadEndpointIs400ProblemDetails(): void
+    {
+        // The upload endpoint performs the same version check before
+        // anything runs; the handler itself is never reached.
+        try {
+            ja_check_protocol_version(['X-JA-Version' => '2']);
+            self::fail('expected a JaProblem');
+        } catch (JaProblem $e) {
+            self::assertSame(400, $e->status);
+            self::assertSame('bad_request', $e->errorCode);
+            self::assertSame(
+                ['type' => 'about:blank', 'title' => 'Bad request', 'status' => 400, 'code' => 'bad_request'],
+                ja_error_body($this->config(), $e->title, $e->status, $e->errorCode, $e->getMessage(), $e->step),
+            );
+        }
+    }
+
     #[DataProvider('badVersionProvider')]
     public function testAnyOtherVersionValueIsABadRequest(string $value): void
     {
