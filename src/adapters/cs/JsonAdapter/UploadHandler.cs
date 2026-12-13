@@ -12,61 +12,39 @@ namespace JsonAdapter;
 /// </summary>
 public sealed class UploadHandler(JsonAdapterOptions config, IJsonAdapterAuth? auth, JaLogger logger)
 {
-    public async Task<(int Status, Dictionary<string, object?> Body)> HandleAsync(HttpContext http, CancellationToken cancellationToken)
-    {
-        var ip = http.Connection.RemoteIpAddress?.ToString();
-        try
-        {
-            var data = await RunAsync(http, isV3: false, cancellationToken);
-            return (200, new Dictionary<string, object?> { ["code"] = 1, ["data"] = data });
-        }
-        catch (JaError e)
-        {
-            logger.Event(config, ip, "upload refused: " + e.ClientMessage, e.LogDetail);
-            return (e.Status, JaResponse.ErrorBody(config, e.ClientMessage, e.LogDetail));
-        }
-        catch (Exception e)
-        {
-            var detail = e.GetType().Name + ": " + e.Message;
-            logger.Event(config, ip, "upload failed", detail);
-            return (500, JaResponse.ErrorBody(config, "server error", detail));
-        }
-    }
-
     /// <summary>
-    /// The v3 upload (X-JA-Version: 3): the same server-side rules, but the
-    /// success body is the bare data object with 201 Created and failures are
-    /// RFC 9457 problem details per contract B.7.
+    /// The upload endpoint (contract B.9): the server-side upload rules, a
+    /// 201 Created answer with the bare data object on success and RFC 9457
+    /// problem details for every refusal.
     /// </summary>
-    public async Task<JaV3Response> HandleV3Async(HttpContext http, CancellationToken cancellationToken)
+    public async Task<JaResponse> HandleAsync(HttpContext http, CancellationToken cancellationToken)
     {
         var ip = http.Connection.RemoteIpAddress?.ToString();
-        // The request id (contract B.8): resolved once, before anything runs.
         var requestId = JaRequestId.ResolveFor(http);
         try
         {
-            var data = await RunAsync(http, isV3: true, cancellationToken, requestId);
-            return new JaV3Response(201, data, IsProblem: false) { RequestId = requestId };
+            var data = await RunAsync(http, cancellationToken, requestId);
+            return new JaResponse(201, data, IsProblem: false) { RequestId = requestId };
         }
         catch (JaError e)
         {
             logger.Event(config, ip, "upload refused: " + e.ClientMessage, e.LogDetail, requestId);
             var (status, code) = JaProblem.OfError(e);
-            return new JaV3Response(status, JaProblem.Body(status, code, e.LogDetail, config.Debug), IsProblem: true) { RequestId = requestId };
+            return new JaResponse(status, JaProblem.Body(status, code, e.LogDetail, config.Debug), IsProblem: true) { RequestId = requestId };
         }
         catch (Exception e)
         {
             var detail = e.GetType().Name + ": " + e.Message;
             logger.Event(config, ip, "upload failed", detail, requestId);
-            return new JaV3Response(500, JaProblem.Body(500, "server_error", detail, config.Debug), IsProblem: true) { RequestId = requestId };
+            return new JaResponse(500, JaProblem.Body(500, "server_error", detail, config.Debug), IsProblem: true) { RequestId = requestId };
         }
     }
 
-    private async Task<Dictionary<string, object?>> RunAsync(HttpContext http, bool isV3, CancellationToken cancellationToken, string? requestId = null)
+    private async Task<Dictionary<string, object?>> RunAsync(HttpContext http, CancellationToken cancellationToken, string? requestId = null)
     {
         // Idempotency is supported for writes and batches only (contract
-        // B.2.4): a v3 upload carrying the header is refused before auth runs.
-        if (isV3 && http.Request.Headers.ContainsKey("Idempotency-Key"))
+        // B.2.4): an upload carrying the header is refused before auth runs.
+        if (http.Request.Headers.ContainsKey("Idempotency-Key"))
         {
             throw new JaError("bad request", "Idempotency-Key is not supported for uploads", 400, "bad_request");
         }
@@ -80,16 +58,11 @@ public sealed class UploadHandler(JsonAdapterOptions config, IJsonAdapterAuth? a
         {
             throw new JaError("unauthorized", "auth hook is not configured; uploads are refused", 200, "forbidden", 403);
         }
-        if (isV3)
         {
-            // The v3 hook separates 401 from 403; a throwing hook is a refusal either way.
             JsonAdapterAuthResult verdict;
             try
             {
-                // Go through the outcome form (which wraps AuthorizeV3Async
-                // by default) so a hook supplying server values is honoured
-                // here too, exactly as on the query paths.
-                var outcome = await auth.AuthorizeV3OutcomeAsync(new JsonAdapterAuthContext { Method = "POST", IsWrite = true, Http = http, Operation = "upload", RequestId = requestId }, cancellationToken);
+                var outcome = await auth.AuthorizeOutcomeAsync(new JsonAdapterAuthContext { Method = "POST", IsWrite = true, Http = http, Operation = "upload", RequestId = requestId }, cancellationToken);
                 verdict = outcome.Result;
             }
             catch (Exception e)
@@ -104,10 +77,6 @@ public sealed class UploadHandler(JsonAdapterOptions config, IJsonAdapterAuth? a
             {
                 throw new JaError("unauthorized", "auth hook denied the upload", 200, "forbidden", 403);
             }
-        }
-        else if (!await auth.AuthorizeAsync(new JsonAdapterAuthContext { Method = "POST", IsWrite = true, Http = http }, cancellationToken))
-        {
-            throw new JaError("unauthorized", "auth hook denied the upload");
         }
 
         IFormCollection form;
@@ -153,8 +122,7 @@ public sealed class UploadHandler(JsonAdapterOptions config, IJsonAdapterAuth? a
         if (string.IsNullOrEmpty(typeName) || !uploads.Types.TryGetValue(typeName, out var type))
         {
             // No configured rule group allows the upload: 415 unsupported_type,
-            // like a disallowed extension/MIME (contract B.9). The v2 status
-            // stays 200; only the v3 problem mapping changes.
+            // like a disallowed extension/MIME (contract B.9).
             throw new JaError("upload refused", $"upload type is not configured: {(typeName ?? "NULL")}", 200, "unsupported_type", 415);
         }
 
@@ -237,13 +205,12 @@ public sealed class UploadHandler(JsonAdapterOptions config, IJsonAdapterAuth? a
             data["url"] = urlBase.TrimEnd('/') + "/" + name;
         }
 
-        // Upload tracking (contract B.9, v3 only): record the row before
+        // Upload tracking (contract B.9): record the row before
         // answering, so a tracked file never exists without its row. A
         // recording failure deletes the file just stored and answers 500.
         // A sweep failure is logged and never fails the upload.
-        if (isV3)
         {
-            var tracking = QueryEngineV3.TrackingForTest(config);
+            var tracking = QueryEngine.Tracking(config);
             if (tracking is not null)
             {
                 var pathValue = folderName + "/" + name;
@@ -271,7 +238,7 @@ public sealed class UploadHandler(JsonAdapterOptions config, IJsonAdapterAuth? a
     /// </summary>
     private async Task RecordUploadAsync(JsonAdapterUploadTrackingOptions tracking, string pathValue, CancellationToken cancellationToken)
     {
-        if (!config.V3.Connections.TryGetValue(tracking.Connection, out var connectionOptions))
+        if (!config.Connections.TryGetValue(tracking.Connection, out var connectionOptions))
         {
             throw new JaError("server error", "uploads tracking connection is not configured", 500, "server_error");
         }
@@ -306,7 +273,7 @@ public sealed class UploadHandler(JsonAdapterOptions config, IJsonAdapterAuth? a
             // Claim the slot before sweeping, so a failing sweep does not
             // retry on every upload.
             LastSweep = now;
-            if (!config.V3.Connections.TryGetValue(tracking.Connection, out var connectionOptions))
+            if (!config.Connections.TryGetValue(tracking.Connection, out var connectionOptions))
             {
                 return;
             }
@@ -332,7 +299,7 @@ public sealed class UploadHandler(JsonAdapterOptions config, IJsonAdapterAuth? a
                 var resolved = ResolveUploadPath(pathValue);
                 if (resolved is null)
                 {
-                    logger.Event(config, ip, "v3 upload sweep skipped a path outside the upload folders", pathValue);
+                    logger.Event(config, ip, "upload sweep skipped a path outside the upload folders", pathValue);
                     continue;
                 }
                 try
@@ -344,7 +311,7 @@ public sealed class UploadHandler(JsonAdapterOptions config, IJsonAdapterAuth? a
                 }
                 catch (Exception e)
                 {
-                    logger.Event(config, ip, "v3 upload sweep could not delete a file", $"{pathValue}: {e.Message}");
+                    logger.Event(config, ip, "upload sweep could not delete a file", $"{pathValue}: {e.Message}");
                     continue;
                 }
                 await using var delete = connection.CreateCommand();
@@ -355,7 +322,7 @@ public sealed class UploadHandler(JsonAdapterOptions config, IJsonAdapterAuth? a
         }
         catch (Exception e)
         {
-            logger.Event(config, ip, "v3 upload sweep failed", $"{e.GetType().Name}: {e.Message}");
+            logger.Event(config, ip, "upload sweep failed", $"{e.GetType().Name}: {e.Message}");
         }
     }
 

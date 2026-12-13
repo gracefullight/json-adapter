@@ -4,7 +4,7 @@ using System.Globalization;
 namespace JsonAdapter;
 
 /// <summary>
-/// Database plumbing shared by the v2 and v3 engines: opening a configured
+/// Database plumbing: opening a configured
 /// ADO.NET connection, reading the driver's last-insert-id and mapping result
 /// rows to dictionaries. Failures surface as JaError("server error", …, 500);
 /// the detail reaches the client only when debug is on.
@@ -15,11 +15,11 @@ internal static class JaDatabase
     {
         if (string.IsNullOrEmpty(provider))
         {
-            throw new JaError("server error", "host provider is missing", 500);
+            throw new JaError("server error", "connection provider is missing", 500, "server_error");
         }
         if (string.IsNullOrEmpty(connectionString))
         {
-            throw new JaError("server error", "host connection string is missing", 500);
+            throw new JaError("server error", "connection string is missing", 500, "server_error");
         }
         DbProviderFactory factory;
         try
@@ -28,12 +28,12 @@ internal static class JaDatabase
         }
         catch (Exception e)
         {
-            throw new JaError("server error", $"provider {provider} is not registered: {e.Message}", 500);
+            throw new JaError("server error", $"provider {provider} is not registered: {e.Message}", 500, "server_error");
         }
         var connection = factory.CreateConnection();
         if (connection is null)
         {
-            throw new JaError("server error", $"provider {provider} created no connection", 500);
+            throw new JaError("server error", $"provider {provider} created no connection", 500, "server_error");
         }
         connection.ConnectionString = connectionString;
         try
@@ -43,7 +43,7 @@ internal static class JaDatabase
         catch (Exception e)
         {
             connection.Dispose();
-            throw new JaError("server error", $"database connection failed: {e.Message}", 500);
+            throw new JaError("server error", $"database connection failed: {e.Message}", 500, "server_error");
         }
         return connection;
     }

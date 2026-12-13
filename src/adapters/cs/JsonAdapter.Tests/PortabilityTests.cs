@@ -6,19 +6,19 @@ using Xunit;
 namespace JsonAdapter.Tests;
 
 /// <summary>
-/// Provider portability of the v3 engine (contract B.3/B.6): :name
+/// Provider portability of the engine (contract B.3/B.6): :name
 /// placeholders are rewritten to @name so SqlClient and MySqlConnector bind
 /// them too (:: casts stay casts), and Paging.Dialect selects LIMIT/OFFSET or
 /// OFFSET/FETCH for the paged read.
 /// </summary>
-public sealed class V3PortabilityTests
+public sealed class PortabilityTests
 {
     [Fact]
     public void NamedParametersAreRewrittenToAtNames()
     {
         Assert.Equal(
             "SELECT id, name FROM users WHERE id = @id AND status = @status",
-            QueryEngineV3.RewriteParameters("SELECT id, name FROM users WHERE id = :id AND status = :status"));
+            QueryEngine.RewriteParameters("SELECT id, name FROM users WHERE id = :id AND status = :status"));
     }
 
     [Fact]
@@ -26,7 +26,7 @@ public sealed class V3PortabilityTests
     {
         Assert.Equal(
             "SELECT * FROM t WHERE a = @id OR b = @id",
-            QueryEngineV3.RewriteParameters("SELECT * FROM t WHERE a = :id OR b = :id"));
+            QueryEngine.RewriteParameters("SELECT * FROM t WHERE a = :id OR b = :id"));
     }
 
     [Fact]
@@ -36,7 +36,7 @@ public sealed class V3PortabilityTests
         // parameter before it is still rewritten.
         Assert.Equal(
             "SELECT @p::int AS value, x::text FROM t WHERE id = @id",
-            QueryEngineV3.RewriteParameters("SELECT :p::int AS value, x::text FROM t WHERE id = :id"));
+            QueryEngine.RewriteParameters("SELECT :p::int AS value, x::text FROM t WHERE id = :id"));
     }
 
     [Fact]
@@ -44,7 +44,7 @@ public sealed class V3PortabilityTests
     {
         Assert.Equal(
             "SELECT * FROM (SELECT * FROM t WHERE n = @n) AS ja_page LIMIT @ja_limit OFFSET @ja_offset",
-            QueryEngineV3.RewriteParameters("SELECT * FROM (SELECT * FROM t WHERE n = :n) AS ja_page LIMIT :ja_limit OFFSET :ja_offset"));
+            QueryEngine.RewriteParameters("SELECT * FROM (SELECT * FROM t WHERE n = :n) AS ja_page LIMIT :ja_limit OFFSET :ja_offset"));
     }
 
     [Fact]
@@ -52,15 +52,15 @@ public sealed class V3PortabilityTests
     {
         Assert.Equal(
             "SELECT id FROM users WHERE age > 30",
-            QueryEngineV3.RewriteParameters("SELECT id FROM users WHERE age > 30"));
+            QueryEngine.RewriteParameters("SELECT id FROM users WHERE age > 30"));
     }
 
     [Fact]
     public async Task LimitDialectIsTheDefaultForPagedReads()
     {
         using var harness = new AdapterHarness();
-        var (status, body) = await V3Http.GetAsync(harness.Client,
-            ("name", "v3ListUsers"), ("page", "2"), ("size", "2"));
+        var (status, body) = await TestHttp.GetAsync(harness.Client,
+            ("name", "listUsers"), ("page", "2"), ("size", "2"));
 
         Assert.Equal(200, status);
         Assert.Equal(2, (int?)((JsonObject)body["page"]!)["page"]);
@@ -77,10 +77,10 @@ public sealed class V3PortabilityTests
         {
             ["JsonAdapter:Paging:Dialect"] = "offset_fetch",
         });
-        using var response = await V3Http.SendAsync(harness.Client, HttpMethod.Get,
-            "/json_adapter?" + TestHttp.Query(("name", "v3ListUsers"), ("page", "1"), ("size", "2")));
+        using var response = await TestHttp.SendAsync(harness.Client, HttpMethod.Get,
+            "/json_adapter?" + TestHttp.Query(("name", "listUsers"), ("page", "1"), ("size", "2")));
 
-        await V3Http.AssertProblemAsync(response, 500, "server_error");
+        await TestHttp.AssertProblemAsync(response, 500, "server_error");
     }
 
     [Fact]
@@ -90,8 +90,8 @@ public sealed class V3PortabilityTests
         {
             ["JsonAdapter:Paging:Dialect"] = "nonsense",
         });
-        var (status, body) = await V3Http.GetAsync(harness.Client,
-            ("name", "v3ListUsers"), ("page", "1"), ("size", "2"));
+        var (status, body) = await TestHttp.GetAsync(harness.Client,
+            ("name", "listUsers"), ("page", "1"), ("size", "2"));
 
         Assert.Equal(200, status);
         Assert.Equal(2, ((JsonArray)body["data"]!).Count);
@@ -101,11 +101,11 @@ public sealed class V3PortabilityTests
     public async Task PageAboveTheCapIsClampedTo10000()
     {
         using var harness = new AdapterHarness();
-        var (status, body) = await V3Http.GetAsync(harness.Client,
-            ("name", "v3ListUsers"), ("page", "10001"), ("size", "2"));
+        var (status, body) = await TestHttp.GetAsync(harness.Client,
+            ("name", "listUsers"), ("page", "10001"), ("size", "2"));
 
         Assert.Equal(200, status);
-        Assert.Equal(QueryEngineV3.MaxPage, (int?)((JsonObject)body["page"]!)["page"]);
+        Assert.Equal(QueryEngine.MaxPage, (int?)((JsonObject)body["page"]!)["page"]);
         Assert.Empty((JsonArray)body["data"]!);
     }
 
@@ -116,14 +116,14 @@ public sealed class V3PortabilityTests
             services => services.AddSingleton<IJsonAdapterAuth, AllowAllAuth>(),
             extraConfig: new Dictionary<string, string?>
             {
-                ["JsonAdapter:V3:Queries:v3BadWrite:Kind"] = "write",
-                ["JsonAdapter:V3:Queries:v3BadWrite:Connection"] = "main",
-                ["JsonAdapter:V3:Queries:v3BadWrite:Sql"] = "UPDATE users SET name = :name WHERE {filters}",
-                ["JsonAdapter:V3:Queries:v3BadWrite:Params:0"] = "name",
+                ["JsonAdapter:Queries:badWrite:Kind"] = "write",
+                ["JsonAdapter:Queries:badWrite:Connection"] = "main",
+                ["JsonAdapter:Queries:badWrite:Sql"] = "UPDATE users SET name = :name WHERE {filters}",
+                ["JsonAdapter:Queries:badWrite:Params:0"] = "name",
             });
-        using var response = await V3Http.SendAsync(harness.Client, HttpMethod.Post, "/json_adapter",
-            content: V3Http.Content("""{"name":"v3BadWrite","params":{"name":"x"}}""", "application/json"));
+        using var response = await TestHttp.SendAsync(harness.Client, HttpMethod.Post, "/json_adapter",
+            content: TestHttp.Content("""{"name":"badWrite","params":{"name":"x"}}""", "application/json"));
 
-        await V3Http.AssertProblemAsync(response, 500, "server_error");
+        await TestHttp.AssertProblemAsync(response, 500, "server_error");
     }
 }

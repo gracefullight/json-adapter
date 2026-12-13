@@ -12,7 +12,7 @@ namespace JsonAdapter;
 /// </summary>
 public sealed class SameOriginAuth(IOptionsMonitor<JsonAdapterOptions> options) : IJsonAdapterAuth
 {
-    public Task<bool> AuthorizeAsync(JsonAdapterAuthContext context, CancellationToken cancellationToken = default)
+    public Task<JsonAdapterAuthOutcome> AuthorizeOutcomeAsync(JsonAdapterAuthContext context, CancellationToken cancellationToken = default)
     {
         // Replace with the real session check of the integrating site.
         // This example reads no session state, so it holds no session lock
@@ -20,7 +20,7 @@ public sealed class SameOriginAuth(IOptionsMonitor<JsonAdapterOptions> options) 
         // user's parallel requests); keep any session read read-only.
         if (!context.IsWrite)
         {
-            return Task.FromResult(true);
+            return Task.FromResult(new JsonAdapterAuthOutcome { Result = JsonAdapterAuthResult.Allow });
         }
 
         var headers = context.Http.Request.Headers;
@@ -31,11 +31,11 @@ public sealed class SameOriginAuth(IOptionsMonitor<JsonAdapterOptions> options) 
         }
         if (origin.Length == 0)
         {
-            return Task.FromResult(false);
+            return Task.FromResult(new JsonAdapterAuthOutcome { Result = JsonAdapterAuthResult.Deny });
         }
 
         var allowed = options.CurrentValue.Auth.AllowedOrigins.Any(candidate => IsSameOrigin(origin, candidate));
-        return Task.FromResult(allowed);
+        return Task.FromResult(new JsonAdapterAuthOutcome { Result = allowed ? JsonAdapterAuthResult.Allow : JsonAdapterAuthResult.Deny });
     }
 
     /// <summary>

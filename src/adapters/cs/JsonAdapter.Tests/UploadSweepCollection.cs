@@ -12,7 +12,7 @@ namespace JsonAdapter.Tests;
 /// DisableParallelization keeps these classes sequential with respect to
 /// each other (tests within a class already run sequentially). Classes
 /// outside the collection still run in parallel with them, but none of
-/// them performs a tracked v3 upload (the sweep only runs when tracking
+/// them performs a tracked upload (the sweep only runs when tracking
 /// is configured), so none of them reads or writes the gate.
 /// </summary>
 [CollectionDefinition(Name, DisableParallelization = true)]

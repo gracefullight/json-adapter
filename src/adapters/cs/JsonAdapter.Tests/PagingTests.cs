@@ -8,19 +8,19 @@ using Xunit;
 namespace JsonAdapter.Tests;
 
 /// <summary>
-/// Strict v3 paging (contract B.6) against v3ListUsers: paging only when page
+/// Strict paging (contract B.6) against listUsers: paging only when page
 /// is present, integers only, size clamped to the configured max, the default
 /// size when size is absent, and the {page,size,total} envelope with no
 /// total_pages. The factory config sets DefaultSize 2 and MaxSize 3.
 /// </summary>
-public sealed class V3PagingTests
+public sealed class PagingTests
 {
     [Fact]
     public async Task PagedReadReturnsThePageEnvelope()
     {
         using var harness = new AdapterHarness();
-        var (status, body) = await V3Http.GetAsync(harness.Client,
-            ("name", "v3ListUsers"), ("page", "2"), ("size", "2"));
+        var (status, body) = await TestHttp.GetAsync(harness.Client,
+            ("name", "listUsers"), ("page", "2"), ("size", "2"));
 
         Assert.Equal(200, status);
         var data = (JsonArray)body["data"]!;
@@ -37,7 +37,7 @@ public sealed class V3PagingTests
     public async Task MissingSizeUsesTheConfiguredDefault()
     {
         using var harness = new AdapterHarness();
-        var (status, body) = await V3Http.GetAsync(harness.Client, ("name", "v3ListUsers"), ("page", "1"));
+        var (status, body) = await TestHttp.GetAsync(harness.Client, ("name", "listUsers"), ("page", "1"));
 
         Assert.Equal(200, status);
         var page = (JsonObject)body["page"]!;
@@ -49,8 +49,8 @@ public sealed class V3PagingTests
     public async Task SizeAboveTheMaxIsClamped()
     {
         using var harness = new AdapterHarness();
-        var (status, body) = await V3Http.GetAsync(harness.Client,
-            ("name", "v3ListUsers"), ("page", "1"), ("size", "50"));
+        var (status, body) = await TestHttp.GetAsync(harness.Client,
+            ("name", "listUsers"), ("page", "1"), ("size", "50"));
 
         Assert.Equal(200, status);
         Assert.Equal(3, (int?)((JsonObject)body["page"]!)["size"]);
@@ -61,7 +61,7 @@ public sealed class V3PagingTests
     public async Task SizeWithoutPageIsIgnored()
     {
         using var harness = new AdapterHarness();
-        var (status, body) = await V3Http.GetAsync(harness.Client, ("name", "v3ListUsers"), ("size", "2"));
+        var (status, body) = await TestHttp.GetAsync(harness.Client, ("name", "listUsers"), ("size", "2"));
 
         Assert.Equal(200, status);
         Assert.NotNull(body["data"]);
@@ -73,8 +73,8 @@ public sealed class V3PagingTests
     public async Task PageBeyondTheLastReturnsNoRowsButTheTotal()
     {
         using var harness = new AdapterHarness();
-        var (status, body) = await V3Http.GetAsync(harness.Client,
-            ("name", "v3ListUsers"), ("page", "9"), ("size", "2"));
+        var (status, body) = await TestHttp.GetAsync(harness.Client,
+            ("name", "listUsers"), ("page", "9"), ("size", "2"));
 
         Assert.Equal(200, status);
         Assert.Empty((JsonArray)body["data"]!);
@@ -87,13 +87,13 @@ public sealed class V3PagingTests
         using var harness = new AdapterHarness();
         foreach (var value in new[] { "one", "1.5", "" })
         {
-            using var page = await V3Http.SendAsync(harness.Client, HttpMethod.Get,
-                "/json_adapter?" + TestHttp.Query(("name", "v3ListUsers"), ("page", value)));
-            await V3Http.AssertProblemAsync(page, 400, "bad_request");
+            using var page = await TestHttp.SendAsync(harness.Client, HttpMethod.Get,
+                "/json_adapter?" + TestHttp.Query(("name", "listUsers"), ("page", value)));
+            await TestHttp.AssertProblemAsync(page, 400, "bad_request");
 
-            using var size = await V3Http.SendAsync(harness.Client, HttpMethod.Get,
-                "/json_adapter?" + TestHttp.Query(("name", "v3ListUsers"), ("page", "1"), ("size", value)));
-            await V3Http.AssertProblemAsync(size, 400, "bad_request");
+            using var size = await TestHttp.SendAsync(harness.Client, HttpMethod.Get,
+                "/json_adapter?" + TestHttp.Query(("name", "listUsers"), ("page", "1"), ("size", value)));
+            await TestHttp.AssertProblemAsync(size, 400, "bad_request");
         }
     }
 
@@ -103,13 +103,13 @@ public sealed class V3PagingTests
         using var harness = new AdapterHarness();
         foreach (var value in new[] { "0", "-1" })
         {
-            using var page = await V3Http.SendAsync(harness.Client, HttpMethod.Get,
-                "/json_adapter?" + TestHttp.Query(("name", "v3ListUsers"), ("page", value)));
-            await V3Http.AssertProblemAsync(page, 400, "bad_request");
+            using var page = await TestHttp.SendAsync(harness.Client, HttpMethod.Get,
+                "/json_adapter?" + TestHttp.Query(("name", "listUsers"), ("page", value)));
+            await TestHttp.AssertProblemAsync(page, 400, "bad_request");
 
-            using var size = await V3Http.SendAsync(harness.Client, HttpMethod.Get,
-                "/json_adapter?" + TestHttp.Query(("name", "v3ListUsers"), ("page", "1"), ("size", value)));
-            await V3Http.AssertProblemAsync(size, 400, "bad_request");
+            using var size = await TestHttp.SendAsync(harness.Client, HttpMethod.Get,
+                "/json_adapter?" + TestHttp.Query(("name", "listUsers"), ("page", "1"), ("size", value)));
+            await TestHttp.AssertProblemAsync(size, 400, "bad_request");
         }
     }
 
@@ -117,8 +117,8 @@ public sealed class V3PagingTests
     public async Task PagedReadHonorsFiltersAndCountsTheFilteredSet()
     {
         using var harness = new AdapterHarness();
-        var (status, body) = await V3Http.GetAsync(harness.Client,
-            ("name", "v3ListUsers"), ("page", "1"), ("size", "2"),
+        var (status, body) = await TestHttp.GetAsync(harness.Client,
+            ("name", "listUsers"), ("page", "1"), ("size", "2"),
             ("filter", """[{"column":"age","op":"gte","value":30}]"""));
 
         Assert.Equal(200, status);
@@ -133,8 +133,8 @@ public sealed class V3PagingTests
         // Four rows at size 2: page 1 is full and a third row exists.
         RecordingProvider.Reset();
         using var harness = new PagingRecordingHarness();
-        var (status, body) = await V3Http.GetAsync(harness.Client,
-            ("name", "v3ListUsers"), ("page", "1"), ("size", "2"), ("total", "false"));
+        var (status, body) = await TestHttp.GetAsync(harness.Client,
+            ("name", "listUsers"), ("page", "1"), ("size", "2"), ("total", "false"));
 
         Assert.Equal(200, status);
         var data = (JsonArray)body["data"]!;
@@ -153,8 +153,8 @@ public sealed class V3PagingTests
     public async Task TotalFalseOnTheLastPageReportsNoMore()
     {
         using var harness = new AdapterHarness();
-        var (status, body) = await V3Http.GetAsync(harness.Client,
-            ("name", "v3ListUsers"), ("page", "2"), ("size", "2"), ("total", "false"));
+        var (status, body) = await TestHttp.GetAsync(harness.Client,
+            ("name", "listUsers"), ("page", "2"), ("size", "2"), ("total", "false"));
 
         Assert.Equal(200, status);
         var page = (JsonObject)body["page"]!;
@@ -167,8 +167,8 @@ public sealed class V3PagingTests
     public async Task KeysetWalkReturnsEveryRowOnceInOrder()
     {
         using var harness = new AdapterHarness();
-        var (status, body) = await V3Http.GetAsync(harness.Client,
-            ("name", "v3ListUsersKeyset"), ("after", ""), ("size", "2"));
+        var (status, body) = await TestHttp.GetAsync(harness.Client,
+            ("name", "listUsersKeyset"), ("after", ""), ("size", "2"));
 
         Assert.Equal(200, status);
         var data = (JsonArray)body["data"]!;
@@ -181,8 +181,8 @@ public sealed class V3PagingTests
         var cursor = (string?)page["next"];
         Assert.False(string.IsNullOrEmpty(cursor));
 
-        var (status2, body2) = await V3Http.GetAsync(harness.Client,
-            ("name", "v3ListUsersKeyset"), ("after", cursor!), ("size", "2"));
+        var (status2, body2) = await TestHttp.GetAsync(harness.Client,
+            ("name", "listUsersKeyset"), ("after", cursor!), ("size", "2"));
         Assert.Equal(200, status2);
         var data2 = (JsonArray)body2["data"]!;
         Assert.Equal("bob", (string?)((JsonObject)data2[0]!)["name"]);
@@ -196,27 +196,27 @@ public sealed class V3PagingTests
     public async Task KeysetWithPageIsBadRequest()
     {
         using var harness = new AdapterHarness();
-        using var response = await V3Http.SendAsync(harness.Client, System.Net.Http.HttpMethod.Get,
-            "/json_adapter?" + TestHttp.Query([("name", "v3ListUsersKeyset"), ("after", ""), ("page", "1")]));
-        await V3Http.AssertProblemAsync(response, 400, "bad_request");
+        using var response = await TestHttp.SendAsync(harness.Client, System.Net.Http.HttpMethod.Get,
+            "/json_adapter?" + TestHttp.Query([("name", "listUsersKeyset"), ("after", ""), ("page", "1")]));
+        await TestHttp.AssertProblemAsync(response, 400, "bad_request");
     }
 
     [Fact]
     public async Task KeysetWithTotalIsBadRequest()
     {
         using var harness = new AdapterHarness();
-        using var response = await V3Http.SendAsync(harness.Client, System.Net.Http.HttpMethod.Get,
-            "/json_adapter?" + TestHttp.Query([("name", "v3ListUsersKeyset"), ("after", ""), ("total", "false")]));
-        await V3Http.AssertProblemAsync(response, 400, "bad_request");
+        using var response = await TestHttp.SendAsync(harness.Client, System.Net.Http.HttpMethod.Get,
+            "/json_adapter?" + TestHttp.Query([("name", "listUsersKeyset"), ("after", ""), ("total", "false")]));
+        await TestHttp.AssertProblemAsync(response, 400, "bad_request");
     }
 
     [Fact]
     public async Task KeysetOnQueryWithoutKeysetIsBadRequest()
     {
         using var harness = new AdapterHarness();
-        using var response = await V3Http.SendAsync(harness.Client, System.Net.Http.HttpMethod.Get,
-            "/json_adapter?" + TestHttp.Query([("name", "v3ListUsers"), ("after", "")]));
-        await V3Http.AssertProblemAsync(response, 400, "bad_request");
+        using var response = await TestHttp.SendAsync(harness.Client, System.Net.Http.HttpMethod.Get,
+            "/json_adapter?" + TestHttp.Query([("name", "listUsers"), ("after", "")]));
+        await TestHttp.AssertProblemAsync(response, 400, "bad_request");
     }
 
     [Fact]
@@ -232,9 +232,9 @@ public sealed class V3PagingTests
             "eyJ2IjoxLCJ2YWx1ZXMiOls0MCxudWxsXX0",
         })
         {
-            using var response = await V3Http.SendAsync(harness.Client, System.Net.Http.HttpMethod.Get,
-                "/json_adapter?" + TestHttp.Query([("name", "v3ListUsersKeyset"), ("after", cursor)]));
-            await V3Http.AssertProblemAsync(response, 400, "bad_request");
+            using var response = await TestHttp.SendAsync(harness.Client, System.Net.Http.HttpMethod.Get,
+                "/json_adapter?" + TestHttp.Query([("name", "listUsersKeyset"), ("after", cursor)]));
+            await TestHttp.AssertProblemAsync(response, 400, "bad_request");
         }
     }
 
@@ -243,8 +243,8 @@ public sealed class V3PagingTests
     {
         RecordingProvider.Reset();
         using var harness = new PagingRecordingHarness();
-        var (status, body) = await V3Http.GetAsync(harness.Client,
-            ("name", "v3ListUsersKeyset"), ("after", ""), ("size", "2"));
+        var (status, body) = await TestHttp.GetAsync(harness.Client,
+            ("name", "listUsersKeyset"), ("after", ""), ("size", "2"));
 
         Assert.Equal(200, status);
         Assert.True((bool?)((JsonObject)body["page"]!)["hasMore"]);
@@ -257,12 +257,12 @@ public sealed class V3PagingTests
         using var harness = new AdapterHarness();
         foreach (var total in new string?[] { null, "true" })
         {
-            var query = new List<(string, string)> { ("name", "v3ListUsers"), ("page", "2"), ("size", "2") };
+            var query = new List<(string, string)> { ("name", "listUsers"), ("page", "2"), ("size", "2") };
             if (total is not null)
             {
                 query.Add(("total", total));
             }
-            var (status, body) = await V3Http.GetAsync(harness.Client, query.ToArray());
+            var (status, body) = await TestHttp.GetAsync(harness.Client, query.ToArray());
 
             Assert.Equal(200, status);
             var page = (JsonObject)body["page"]!;
@@ -279,8 +279,8 @@ public sealed class V3PagingTests
         try
         {
             using var harness = new PagingRecordingHarness();
-            var (status, body) = await V3Http.GetAsync(harness.Client,
-                ("name", "v3ListUsers"), ("page", "1"), ("size", "2"));
+            var (status, body) = await TestHttp.GetAsync(harness.Client,
+                ("name", "listUsers"), ("page", "1"), ("size", "2"));
 
             Assert.Equal(200, status);
             Assert.Equal(4, (int?)((JsonObject)body["page"]!)["total"]);
@@ -308,9 +308,9 @@ public sealed class V3PagingTests
         using var harness = new AdapterHarness();
         foreach (var value in new[] { "bogus", "1", "0", "yes", "" })
         {
-            using var page = await V3Http.SendAsync(harness.Client, HttpMethod.Get,
-                "/json_adapter?" + TestHttp.Query(("name", "v3ListUsers"), ("page", "1"), ("size", "2"), ("total", value)));
-            await V3Http.AssertProblemAsync(page, 400, "bad_request");
+            using var page = await TestHttp.SendAsync(harness.Client, HttpMethod.Get,
+                "/json_adapter?" + TestHttp.Query(("name", "listUsers"), ("page", "1"), ("size", "2"), ("total", value)));
+            await TestHttp.AssertProblemAsync(page, 400, "bad_request");
         }
     }
 
@@ -322,7 +322,7 @@ public sealed class V3PagingTests
         using var harness = new AdapterHarness();
         foreach (var value in new[] { "false", "true", "bogus" })
         {
-            var (status, body) = await V3Http.GetAsync(harness.Client, ("name", "v3ListUsers"), ("total", value));
+            var (status, body) = await TestHttp.GetAsync(harness.Client, ("name", "listUsers"), ("total", value));
 
             Assert.Equal(200, status);
             Assert.Null(body["page"]);
@@ -347,7 +347,7 @@ internal sealed class PagingRecordingHarness : IDisposable
         RecordingProvider.Register();
         Factory = new JsonAdapterFactory(extraConfig: new Dictionary<string, string?>
         {
-            ["JsonAdapter:V3:Connections:main:Provider"] = RecordingProvider.InvariantName,
+            ["JsonAdapter:Connections:main:Provider"] = RecordingProvider.InvariantName,
         });
         Client = Factory.CreateClient();
     }

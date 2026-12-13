@@ -6,18 +6,16 @@ using Xunit;
 namespace JsonAdapter.Tests;
 
 /// <summary>
-/// The v3 configuration check (docs/backend-contract.md Part B, "configuration
+/// The configuration check (docs/backend-contract.md Part B, "configuration
 /// check"): one failing case per rule, the complete list from a broken
 /// config, none from a valid one, problems logged at error level at
 /// application start without stopping it, and a broken query not stopping a
 /// valid one from being served.
 /// </summary>
-public sealed class V3ConfigCheckTests
+public sealed class ConfigCheckTests
 {
     private static JsonAdapterOptions ValidOptions() => new()
     {
-        V3 = new JsonAdapterV3Options
-        {
             Connections = new Dictionary<string, JsonAdapterConnectionOptions>
             {
                 ["main"] = new()
@@ -27,7 +25,7 @@ public sealed class V3ConfigCheckTests
                     IdempotencyTable = "ja_idempotency_keys",
                 },
             },
-            Queries = new Dictionary<string, JsonAdapterV3QueryOptions>
+            Queries = new Dictionary<string, JsonAdapterQueryOptions>
             {
                 ["getUser"] = new()
                 {
@@ -52,20 +50,85 @@ public sealed class V3ConfigCheckTests
                     Params = ["name", "age"],
                 },
             },
-        },
     };
 
     private static List<string> Problems(Action<JsonAdapterOptions> mutate)
     {
         var options = ValidOptions();
         mutate(options);
-        return V3ConfigCheck.Check(options);
+        return ConfigCheck.Check(options);
     }
 
     [Fact]
     public void ValidConfigReturnsNoProblems()
     {
-        Assert.Empty(V3ConfigCheck.Check(ValidOptions()));
+        Assert.Empty(ConfigCheck.Check(ValidOptions()));
+    }
+
+    [Fact]
+    public void LeftoverV3BlockIsReportedInPlainWords()
+    {
+        var options = ValidOptions();
+        options.LegacyConfigProblems = LegacyConfigCheck.Problems(
+            new Microsoft.Extensions.Configuration.ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["JsonAdapter:V3:Queries:getUser:Kind"] = "read",
+                })
+                .Build()
+                .GetSection("JsonAdapter"));
+        Assert.Contains(
+            "the v3 block is no longer read: move its contents to the top level",
+            ConfigCheck.Check(options));
+    }
+
+    [Fact]
+    public void LegacyTwoXSettingsAreReportedInPlainWords()
+    {
+        var options = ValidOptions();
+        options.LegacyConfigProblems = LegacyConfigCheck.Problems(
+            new Microsoft.Extensions.Configuration.ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["JsonAdapter:DefaultHost"] = "main",
+                    ["JsonAdapter:Hosts:main:Provider"] = "Microsoft.Data.Sqlite",
+                    ["JsonAdapter:Hosts:main:Queries:getUser:Sql"] = "SELECT id FROM users WHERE id = ?",
+                    ["JsonAdapter:Hosts:main:Queries:getUser:Filters:0"] = "id",
+                })
+                .Build()
+                .GetSection("JsonAdapter"));
+        var problems = ConfigCheck.Check(options);
+        Assert.Contains("2.x settings are no longer supported: DefaultHost", problems);
+        Assert.Contains("2.x settings are no longer supported: Hosts", problems);
+    }
+
+    [Fact]
+    public async Task StartupReportsLeftoverV3BlockAndLegacySettings()
+    {
+        var logs = new CapturingLoggerProvider();
+        using var harness = new AdapterHarness(
+            services => services.AddSingleton<ILoggerProvider>(logs),
+            extraConfig: new Dictionary<string, string?>
+            {
+                ["JsonAdapter:V3:Connections:main:Provider"] = "Microsoft.Data.Sqlite",
+                ["JsonAdapter:DefaultHost"] = "main",
+                ["JsonAdapter:Hosts:main:Queries:getUser:Sql"] = "SELECT id FROM users WHERE id = ?",
+            });
+        Assert.Contains(
+            logs.Entries,
+            entry => entry.Level == LogLevel.Error
+                && entry.Message.Contains("the v3 block is no longer read: move its contents to the top level", StringComparison.Ordinal));
+        Assert.Contains(
+            logs.Entries,
+            entry => entry.Level == LogLevel.Error
+                && entry.Message.Contains("2.x settings are no longer supported: DefaultHost", StringComparison.Ordinal));
+        Assert.Contains(
+            logs.Entries,
+            entry => entry.Level == LogLevel.Error
+                && entry.Message.Contains("2.x settings are no longer supported: Hosts", StringComparison.Ordinal));
+        // A valid query from the same configuration is still served.
+        var (status, _) = await TestHttp.GetAsync(harness.Client, ("name", "getUser"), ("params", """{"id":1}"""));
+        Assert.Equal(200, status);
     }
 
     [Theory]
@@ -95,14 +158,14 @@ public sealed class V3ConfigCheckTests
     [InlineData("keysetBadOrder", "listUsers: keyset column age must declare order asc or desc.")]
     [InlineData("timeoutZero", "getUser: timeout must be a positive integer in whole seconds.")]
     [InlineData("timeoutNegative", "getUser: timeout must be a positive integer in whole seconds.")]
-    [InlineData("defaultTimeout", "the configured default query timeout (V3.QueryTimeout) must be a positive integer in whole seconds.")]
+    [InlineData("defaultTimeout", "the configured default query timeout (QueryTimeout) must be a positive integer in whole seconds.")]
     public void OneProblemPerRule(string rule, string expected)
     {
         var problems = Problems(options =>
         {
-            var getUser = options.V3.Queries["getUser"];
-            var listUsers = options.V3.Queries["listUsers"];
-            var insertUser = options.V3.Queries["insertUser"];
+            var getUser = options.Queries["getUser"];
+            var listUsers = options.Queries["listUsers"];
+            var insertUser = options.Queries["insertUser"];
             switch (rule)
             {
                 case "kind":
@@ -165,7 +228,7 @@ public sealed class V3ConfigCheckTests
                     getUser.Params = ["ja_k0_1"];
                     break;
                 case "badTable":
-                    options.V3.Connections["main"].IdempotencyTable = "keys; DROP TABLE users";
+                    options.Connections["main"].IdempotencyTable = "keys; DROP TABLE users";
                     break;
                 case "badDialect":
                     options.Paging.Dialect = "nonsense";
@@ -202,7 +265,7 @@ public sealed class V3ConfigCheckTests
                     getUser.Timeout = -5;
                     break;
                 case "defaultTimeout":
-                    options.V3.QueryTimeout = 0;
+                    options.QueryTimeout = 0;
                     break;
                 default:
                     throw new ArgumentOutOfRangeException(nameof(rule), rule, null);
@@ -223,7 +286,7 @@ public sealed class V3ConfigCheckTests
     public void ManifestQueryIsCheckedLikeAnInlineOne()
     {
         // Contract B.3.2: a manifest-only query loads through
-        // V3.Manifest + LoadManifest and is checked by the same rules; a
+        // Manifest + LoadManifest and is checked by the same rules; a
         // broken manifest query is reported, its valid neighbour is not.
         var path = WriteManifest("""
             {
@@ -248,9 +311,9 @@ public sealed class V3ConfigCheckTests
         try
         {
             var options = ValidOptions();
-            options.V3.Manifest = path;
+            options.Manifest = path;
             options.LoadManifest();
-            var problems = V3ConfigCheck.Check(options);
+            var problems = ConfigCheck.Check(options);
             Assert.Contains("manifestBroken: placeholder :undeclared is not declared.", problems);
             Assert.DoesNotContain(problems, p => p.StartsWith("manifestUser:", StringComparison.Ordinal));
             Assert.DoesNotContain(problems, p => p.StartsWith("getUser:", StringComparison.Ordinal));
@@ -279,11 +342,11 @@ public sealed class V3ConfigCheckTests
         try
         {
             var options = ValidOptions();
-            options.V3.Manifest = path;
+            options.Manifest = path;
             options.LoadManifest();
-            Assert.True(options.V3.IsManifestDuplicate("getUser"));
+            Assert.True(options.IsManifestDuplicate("getUser"));
             Assert.Contains("getUser: the query is declared both inline and in the query manifest.",
-                V3ConfigCheck.Check(options));
+                ConfigCheck.Check(options));
         }
         finally
         {
@@ -295,13 +358,13 @@ public sealed class V3ConfigCheckTests
     public void MissingManifestIsReportedAndLeavesInlineQueries()
     {
         var options = ValidOptions();
-        options.V3.Manifest = Path.Combine(Path.GetTempPath(), "ja_no_such_manifest_" + Guid.NewGuid().ToString("N") + ".json");
+        options.Manifest = Path.Combine(Path.GetTempPath(), "ja_no_such_manifest_" + Guid.NewGuid().ToString("N") + ".json");
         options.LoadManifest();
-        var problems = V3ConfigCheck.Check(options);
+        var problems = ConfigCheck.Check(options);
         Assert.Contains(problems, p => p.Contains("could not be read or parsed", StringComparison.Ordinal));
         // Inline queries are untouched: no extra problems beyond the report.
         Assert.Equal(1, problems.Count);
-        Assert.True(options.V3.Queries.ContainsKey("getUser"));
+        Assert.True(options.Queries.ContainsKey("getUser"));
     }
 
     [Fact]
@@ -311,9 +374,9 @@ public sealed class V3ConfigCheckTests
         try
         {
             var options = ValidOptions();
-            options.V3.Manifest = path;
+            options.Manifest = path;
             options.LoadManifest();
-            Assert.Contains(V3ConfigCheck.Check(options),
+            Assert.Contains(ConfigCheck.Check(options),
                 p => p.Contains("could not be read or parsed", StringComparison.Ordinal));
         }
         finally
@@ -326,7 +389,7 @@ public sealed class V3ConfigCheckTests
     public async Task ManifestQueryServesAndDuplicateAnswers500()
     {
         // Contract B.3.2 end to end: a manifest-only write runs; a name
-        // declared both inline (the factory's v3GetUser) and in the
+        // declared both inline (the factory's getUser) and in the
         // manifest answers 500 server_error.
         var path = WriteManifest("""
             {
@@ -337,7 +400,7 @@ public sealed class V3ConfigCheckTests
                   "sql": "INSERT INTO users (name, age) VALUES (:name, :age)",
                   "params": ["name", "age"]
                 },
-                "v3GetUser": {
+                "getUser": {
                   "kind": "read",
                   "connection": "main",
                   "sql": "SELECT id, name, age FROM users WHERE id = :id",
@@ -352,10 +415,10 @@ public sealed class V3ConfigCheckTests
                 services => services.AddSingleton<IJsonAdapterAuth, AllowAllAuth>(),
                 extraConfig: new Dictionary<string, string?>
             {
-                ["JsonAdapter:V3:Manifest"] = path,
+                ["JsonAdapter:Manifest"] = path,
             });
 
-            var (status, body) = await V3Http.PostAsync(harness.Client,
+            var (status, body) = await TestHttp.PostAsync(harness.Client,
                 new System.Text.Json.Nodes.JsonObject
                 {
                     ["name"] = "manifestInsert",
@@ -364,9 +427,9 @@ public sealed class V3ConfigCheckTests
             Assert.Equal(200, status);
             Assert.Equal(1, (int?)body["affected"]);
 
-            using var response = await V3Http.SendAsync(harness.Client, HttpMethod.Get,
-                "/json_adapter?" + TestHttp.Query(("name", "v3GetUser"), ("params", """{"id":1}""")));
-            await V3Http.AssertProblemAsync(response, 500, "server_error");
+            using var response = await TestHttp.SendAsync(harness.Client, HttpMethod.Get,
+                "/json_adapter?" + TestHttp.Query(("name", "getUser"), ("params", """{"id":1}""")));
+            await TestHttp.AssertProblemAsync(response, 500, "server_error");
         }
         finally
         {
@@ -379,7 +442,7 @@ public sealed class V3ConfigCheckTests
     {
         var problems = Problems(options =>
         {
-            options.V3.Queries["getUser"].Sql = "SELECT id, (age::text) AS age_text FROM users WHERE id = :id";
+            options.Queries["getUser"].Sql = "SELECT id, (age::text) AS age_text FROM users WHERE id = :id";
         });
         Assert.Empty(problems);
     }
@@ -389,10 +452,10 @@ public sealed class V3ConfigCheckTests
     {
         var problems = Problems(options =>
         {
-            options.V3.Queries["getUser"].Connection = "missing";
-            options.V3.Queries["getUser"].Sql = "SELECT id FROM users WHERE id = :id AND age = :age";
-            options.V3.Queries["insertUser"].Sql = "INSERT INTO users (name, age) VALUES (:name, :age) WHERE {filters}";
-            options.V3.Connections["main"].IdempotencyTable = "bad table";
+            options.Queries["getUser"].Connection = "missing";
+            options.Queries["getUser"].Sql = "SELECT id FROM users WHERE id = :id AND age = :age";
+            options.Queries["insertUser"].Sql = "INSERT INTO users (name, age) VALUES (:name, :age) WHERE {filters}";
+            options.Connections["main"].IdempotencyTable = "bad table";
         });
 
         Assert.Contains("getUser: the connection it names does not exist.", problems);
@@ -412,15 +475,15 @@ public sealed class V3ConfigCheckTests
         // filter-binding family this branch actually generates.
         using var harness = new AdapterHarness(extraConfig: new Dictionary<string, string?>
         {
-            ["JsonAdapter:V3:Queries:v3FilteredLimit:Kind"] = "read",
-            ["JsonAdapter:V3:Queries:v3FilteredLimit:Connection"] = "main",
-            ["JsonAdapter:V3:Queries:v3FilteredLimit:Sql"] = "SELECT id, name FROM users WHERE age > :ja_limit AND {filters} ORDER BY id",
-            ["JsonAdapter:V3:Queries:v3FilteredLimit:Params:0"] = "ja_limit",
-            ["JsonAdapter:V3:Queries:v3FilteredLimit:Filters:0"] = "name",
+            ["JsonAdapter:Queries:filteredLimit:Kind"] = "read",
+            ["JsonAdapter:Queries:filteredLimit:Connection"] = "main",
+            ["JsonAdapter:Queries:filteredLimit:Sql"] = "SELECT id, name FROM users WHERE age > :ja_limit AND {filters} ORDER BY id",
+            ["JsonAdapter:Queries:filteredLimit:Params:0"] = "ja_limit",
+            ["JsonAdapter:Queries:filteredLimit:Filters:0"] = "name",
         });
 
-        var (status, body) = await V3Http.GetAsync(harness.Client,
-            ("name", "v3FilteredLimit"),
+        var (status, body) = await TestHttp.GetAsync(harness.Client,
+            ("name", "filteredLimit"),
             ("params", """{"ja_limit":25}"""),
             ("filter", """[{"column":"name","op":"eq","value":"alice"}]"""));
 
@@ -429,7 +492,7 @@ public sealed class V3ConfigCheckTests
 
         // The same declaration is still reported by the configuration check.
         var options = ValidOptions();
-        options.V3.Queries["v3FilteredLimit"] = new JsonAdapterV3QueryOptions
+        options.Queries["filteredLimit"] = new JsonAdapterQueryOptions
         {
             Kind = "read",
             Connection = "main",
@@ -437,8 +500,8 @@ public sealed class V3ConfigCheckTests
             Params = ["ja_limit"],
             Filters = ["name"],
         };
-        Assert.Contains("v3FilteredLimit: parameter ja_limit collides with a name the engine generates.",
-            V3ConfigCheck.Check(options));
+        Assert.Contains("filteredLimit: parameter ja_limit collides with a name the engine generates.",
+            ConfigCheck.Check(options));
     }
 
     [Fact]
@@ -449,10 +512,10 @@ public sealed class V3ConfigCheckTests
             services => services.AddSingleton<ILoggerProvider>(logs),
             extraConfig: new Dictionary<string, string?>
             {
-                ["JsonAdapter:V3:Queries:v3Broken:Kind"] = "read",
-                ["JsonAdapter:V3:Queries:v3Broken:Connection"] = "main",
-                ["JsonAdapter:V3:Queries:v3Broken:Sql"] = "SELECT id FROM users WHERE id = :id AND age = :undeclared",
-                ["JsonAdapter:V3:Queries:v3Broken:Params:0"] = "id",
+                ["JsonAdapter:Queries:broken:Kind"] = "read",
+                ["JsonAdapter:Queries:broken:Connection"] = "main",
+                ["JsonAdapter:Queries:broken:Sql"] = "SELECT id FROM users WHERE id = :id AND age = :undeclared",
+                ["JsonAdapter:Queries:broken:Params:0"] = "id",
             });
 
         // The application started (the harness client exists) and logged the
@@ -460,17 +523,17 @@ public sealed class V3ConfigCheckTests
         Assert.Contains(
             logs.Entries,
             entry => entry.Level == LogLevel.Error
-                && entry.Message.Contains("v3Broken: placeholder :undeclared is not declared.", StringComparison.Ordinal));
+                && entry.Message.Contains("broken: placeholder :undeclared is not declared.", StringComparison.Ordinal));
 
         // A valid query from the same configuration is still served.
-        var (status, body) = await V3Http.GetAsync(harness.Client, ("name", "v3GetUser"), ("params", """{"id":1}"""));
+        var (status, body) = await TestHttp.GetAsync(harness.Client, ("name", "getUser"), ("params", """{"id":1}"""));
         Assert.Equal(200, status);
         Assert.Equal("alice", (string?)((System.Text.Json.Nodes.JsonObject)((System.Text.Json.Nodes.JsonArray)body["data"]!)[0]!)["name"]);
 
         // The broken query itself still answers its existing 500.
-        using var response = await V3Http.SendAsync(harness.Client, HttpMethod.Get,
-            "/json_adapter?" + TestHttp.Query(("name", "v3Broken"), ("params", """{"id":1}""")));
-        await V3Http.AssertProblemAsync(response, 500, "server_error");
+        using var response = await TestHttp.SendAsync(harness.Client, HttpMethod.Get,
+            "/json_adapter?" + TestHttp.Query(("name", "broken"), ("params", """{"id":1}""")));
+        await TestHttp.AssertProblemAsync(response, 500, "server_error");
     }
 
     /// <summary>An ILoggerProvider that records formatted messages with their levels.</summary>

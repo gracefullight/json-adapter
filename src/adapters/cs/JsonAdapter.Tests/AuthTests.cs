@@ -5,162 +5,176 @@ using Xunit;
 
 namespace JsonAdapter.Tests;
 
-/// <summary>Writes run only when a registered auth hook allows them.</summary>
-public sealed class AuthAllowedTests
+/// <summary>
+/// The auth hook (contract B.8): three outcomes — Allow runs, Deny answers
+/// 403 forbidden, Unauthenticated answers 401 unauthenticated. Without a
+/// hook, writes are refused and reads run. The hook sees the operation
+/// (read/write/upload) and query name.
+/// </summary>
+public sealed class AuthTests
 {
     [Fact]
-    public async Task PostWriteRunsWhenTheHookAllowsIt()
+    public async Task ReadsWithoutAnAuthHookRun()
     {
-        using var harness = new AdapterHarness(services => services.AddSingleton<IJsonAdapterAuth, AllowAllAuth>());
-        var (status, body) = await TestHttp.SendAsync(harness.Client, HttpMethod.Post, InsertUserPayload());
+        using var harness = new AdapterHarness(configureServices: _ => { });
+        var (status, body) = await TestHttp.GetAsync(harness.Client, ("name", "listUsers"));
+
         Assert.Equal(200, status);
-        Assert.Equal(1, body["code"]!.GetValue<int>());
-        var data = (JsonObject)body["data"]!;
-        Assert.Equal(1, data["affected"]!.GetValue<int>());
-        Assert.True(data.ContainsKey("insert_id"));
+        Assert.Equal(4, ((JsonArray)body["data"]!).Count);
     }
 
     [Fact]
-    public async Task PutUpdateWithFiltersRuns()
+    public async Task WritesWithoutAnAuthHookAreA403Problem()
     {
-        using var harness = new AdapterHarness(services => services.AddSingleton<IJsonAdapterAuth, AllowAllAuth>());
-        var payload = new JsonObject
-        {
-            ["ja_type"] = "setDBFunc",
-            ["ja_name"] = "updateUser",
-            ["ja_param"] = new JsonArray("renamed"),
-            ["ja_filter"] = new JsonArray(new JsonObject
-            {
-                ["column"] = "id",
-                ["sign"] = "eq",
-                ["value"] = 2,
-            }),
-        };
-        var (status, body) = await TestHttp.SendAsync(harness.Client, HttpMethod.Put, payload);
-        Assert.Equal(200, status);
-        Assert.Equal(1, ((JsonObject)body["data"]!)["affected"]!.GetValue<int>());
-
-        var (_, read) = await TestHttp.GetAsync(harness.Client,
-            ("ja_type", "getDBFunc"), ("ja_name", "getUser"), ("ja_param[]", "2"));
-        Assert.Equal(new List<string> { "renamed" }, AdapterTests.Names(read));
+        using var harness = new AdapterHarness(configureServices: _ => { });
+        using var response = await TestHttp.SendAsync(harness.Client, HttpMethod.Post, "/json_adapter",
+            content: TestHttp.Content("""{"name":"insertUser","params":{"name":"eve","age":1}}""", "application/json"));
+        await TestHttp.AssertProblemAsync(response, 403, "forbidden");
     }
 
     [Fact]
-    public async Task DeleteWithFiltersRuns()
+    public async Task AnAllowingHookRunsTheWrite()
     {
         using var harness = new AdapterHarness(services => services.AddSingleton<IJsonAdapterAuth, AllowAllAuth>());
-        var payload = new JsonObject
+        var (status, body) = await TestHttp.PostAsync(harness.Client, new JsonObject
         {
-            ["ja_type"] = "setDBFunc",
-            ["ja_name"] = "deleteUser",
-            ["ja_filter"] = new JsonArray(new JsonObject
-            {
-                ["column"] = "id",
-                ["sign"] = "eq",
-                ["value"] = 3,
-            }),
-        };
-        var (status, body) = await TestHttp.SendAsync(harness.Client, HttpMethod.Delete, payload);
-        Assert.Equal(200, status);
-        Assert.Equal(1, ((JsonObject)body["data"]!)["affected"]!.GetValue<int>());
-
-        var (_, read) = await TestHttp.GetAsync(harness.Client, ("ja_type", "getDBFunc"), ("ja_name", "listUsers"));
-        Assert.Equal(3, AdapterTests.Count(read));
-    }
-
-    [Fact]
-    public async Task FiltersOnAWriteWithoutTheMarkerAreRefused()
-    {
-        using var harness = new AdapterHarness(services => services.AddSingleton<IJsonAdapterAuth, AllowAllAuth>());
-        var payload = InsertUserPayload();
-        payload["ja_filter"] = new JsonArray(new JsonObject
-        {
-            ["column"] = "id",
-            ["sign"] = "eq",
-            ["value"] = 1,
+            ["name"] = "insertUser",
+            ["params"] = new JsonObject { ["name"] = "eve", ["age"] = 1 },
         });
-        var (_, body) = await TestHttp.SendAsync(harness.Client, HttpMethod.Post, payload);
-        Assert.Equal(0, body["code"]!.GetValue<int>());
-        Assert.Equal("invalid filter", body["message"]!.GetValue<string>());
-    }
 
-    [Fact]
-    public async Task FlatObjectParamsBindInKeyOrder()
-    {
-        using var harness = new AdapterHarness(services => services.AddSingleton<IJsonAdapterAuth, AllowAllAuth>());
-        var payload = new JsonObject
-        {
-            ["ja_type"] = "setDBFunc",
-            ["ja_name"] = "insertUser",
-            ["ja_param"] = new JsonArray(new JsonObject { ["name"] = "flat", ["age"] = 7 }),
-        };
-        var (status, body) = await TestHttp.SendAsync(harness.Client, HttpMethod.Post, payload);
         Assert.Equal(200, status);
-        Assert.Equal(1, ((JsonObject)body["data"]!)["affected"]!.GetValue<int>());
+        Assert.Equal(1, (int?)body["affected"]);
     }
 
     [Fact]
-    public async Task TheHookSeesTheMethodAndWhetherTheRequestIsAWrite()
+    public async Task ADenyingHookRefusesTheWrite()
     {
-        var auth = new AllowAllAuth();
-        using var harness = new AdapterHarness(services => services.AddSingleton<IJsonAdapterAuth>(auth));
-        await TestHttp.SendAsync(harness.Client, HttpMethod.Post, InsertUserPayload());
+        using var harness = new AdapterHarness(services => services.AddSingleton<IJsonAdapterAuth, DenyAllAuth>());
+        using var response = await TestHttp.SendAsync(harness.Client, HttpMethod.Post, "/json_adapter",
+            content: TestHttp.Content("""{"name":"insertUser","params":{"name":"eve","age":1}}""", "application/json"));
+        await TestHttp.AssertProblemAsync(response, 403, "forbidden");
+    }
+
+    [Fact]
+    public async Task UnauthenticatedIsA401Problem()
+    {
+        using var harness = new AdapterHarness(services => services.AddSingleton<IJsonAdapterAuth>(_ => new ResultAuth { Result = JsonAdapterAuthResult.Unauthenticated }));
+        using var response = await TestHttp.SendAsync(harness.Client, HttpMethod.Post, "/json_adapter",
+            content: TestHttp.Content("""{"name":"insertUser","params":{"name":"eve","age":1}}""", "application/json"));
+        await TestHttp.AssertProblemAsync(response, 401, "unauthenticated");
+    }
+
+    [Fact]
+    public async Task ExplicitDenyIsA403Problem()
+    {
+        using var harness = new AdapterHarness(services => services.AddSingleton<IJsonAdapterAuth>(_ => new ResultAuth { Result = JsonAdapterAuthResult.Deny }));
+        using var response = await TestHttp.SendAsync(harness.Client, HttpMethod.Post, "/json_adapter",
+            content: TestHttp.Content("""{"name":"insertUser","params":{"name":"eve","age":1}}""", "application/json"));
+        await TestHttp.AssertProblemAsync(response, 403, "forbidden");
+    }
+
+    [Fact]
+    public async Task AThrowingHookIsA403Problem()
+    {
+        using var harness = new AdapterHarness(services => services.AddSingleton<IJsonAdapterAuth, ThrowingAuth>());
+        using var response = await TestHttp.SendAsync(harness.Client, HttpMethod.Post, "/json_adapter",
+            content: TestHttp.Content("""{"name":"insertUser","params":{"name":"eve","age":1}}""", "application/json"));
+        await TestHttp.AssertProblemAsync(response, 403, "forbidden");
+    }
+
+    [Fact]
+    public async Task DenyAlsoBlocksReads()
+    {
+        using var harness = new AdapterHarness(services => services.AddSingleton<IJsonAdapterAuth>(_ => new ResultAuth { Result = JsonAdapterAuthResult.Deny }));
+        using var response = await TestHttp.SendAsync(harness.Client, HttpMethod.Get,
+            "/json_adapter?" + TestHttp.Query(("name", "listUsers")));
+        await TestHttp.AssertProblemAsync(response, 403, "forbidden");
+    }
+
+    [Fact]
+    public async Task TheHookSeesOperationAndQueryName()
+    {
+        using var harness = new AdapterHarness(services => services.AddSingleton<IJsonAdapterAuth>(_ => new ResultAuth { Result = JsonAdapterAuthResult.Allow }));
+        var auth = (ResultAuth)harness.Factory.Services.GetRequiredService<IJsonAdapterAuth>();
+
+        var (readStatus, _) = await TestHttp.GetAsync(harness.Client, ("name", "listUsers"));
+        Assert.Equal(200, readStatus);
         Assert.NotNull(auth.LastContext);
-        Assert.Equal("POST", auth.LastContext!.Method);
-        Assert.True(auth.LastContext.IsWrite);
-
-        await TestHttp.GetAsync(harness.Client, ("ja_type", "getDBFunc"), ("ja_name", "listUsers"));
-        Assert.Equal("GET", auth.LastContext.Method);
+        Assert.Equal("read", auth.LastContext!.Operation);
+        Assert.Equal("listUsers", auth.LastContext.Name);
         Assert.False(auth.LastContext.IsWrite);
-    }
 
-    [Fact]
-    public async Task ReadsRunThroughTheHookEvenWhenItIsConfigured()
-    {
-        using var harness = new AdapterHarness(services => services.AddSingleton<IJsonAdapterAuth, AllowAllAuth>());
-        var (status, body) = await TestHttp.GetAsync(harness.Client, ("ja_type", "getDBFunc"), ("ja_name", "listUsers"));
-        Assert.Equal(200, status);
-        Assert.Equal(1, body["code"]!.GetValue<int>());
-        Assert.Equal(4, AdapterTests.Count(body));
-    }
-
-    private static JsonObject InsertUserPayload() => new()
-    {
-        ["ja_type"] = "setDBFunc",
-        ["ja_name"] = "insertUser",
-        ["ja_param"] = new JsonArray("eve", 99),
-    };
-}
-
-/// <summary>A hook that answers false stops writes, and reads too: the site owns that decision.</summary>
-public sealed class AuthDeniedTests
-{
-    [Fact]
-    public async Task WriteIsRefusedWhenTheHookDeniesIt()
-    {
-        using var harness = new AdapterHarness(services => services.AddSingleton<IJsonAdapterAuth, DenyAllAuth>());
-        var payload = new JsonObject
+        var (writeStatus, _) = await TestHttp.PostAsync(harness.Client, new JsonObject
         {
-            ["ja_type"] = "setDBFunc",
-            ["ja_name"] = "insertUser",
-            ["ja_param"] = new JsonArray("eve", 99),
-        };
-        var (status, body) = await TestHttp.SendAsync(harness.Client, HttpMethod.Post, payload);
-        Assert.Equal(200, status);
-        Assert.Equal(0, body["code"]!.GetValue<int>());
-        Assert.Equal("unauthorized", body["message"]!.GetValue<string>());
-
-        var (_, read) = await TestHttp.GetAsync(harness.Client, ("ja_type", "getDBFunc"), ("ja_name", "listUsers"));
-        Assert.Equal(0, read["code"]!.GetValue<int>());
-        Assert.Equal("unauthorized", read["message"]!.GetValue<string>());
+            ["name"] = "insertUser",
+            ["params"] = new JsonObject { ["name"] = "eve", ["age"] = 1 },
+        });
+        Assert.Equal(200, writeStatus);
+        Assert.Equal("write", auth.LastContext!.Operation);
+        Assert.Equal("insertUser", auth.LastContext.Name);
+        Assert.True(auth.LastContext.IsWrite);
     }
 
     [Fact]
-    public async Task DeniedHookRefusesReadsAsWell()
+    public async Task ServerParameterIsBoundFromTheHookForARead()
     {
-        using var harness = new AdapterHarness(services => services.AddSingleton<IJsonAdapterAuth, DenyAllAuth>());
-        var (_, body) = await TestHttp.GetAsync(harness.Client, ("ja_type", "getDBFunc"), ("ja_name", "listUsers"));
-        Assert.Equal(0, body["code"]!.GetValue<int>());
-        Assert.Equal("unauthorized", body["message"]!.GetValue<string>());
+        using var harness = new AdapterHarness(services => services.AddSingleton<IJsonAdapterAuth>(_ => new ServerParamsAuth { Params = new Dictionary<string, object?> { ["userId"] = 2 } }));
+        var (status, body) = await TestHttp.GetAsync(harness.Client, ("name", "getOwnUser"));
+
+        Assert.Equal(200, status);
+        var row = (JsonObject)((JsonArray)body["data"]!)[0]!;
+        Assert.Equal(2, (int?)row["id"]);
+        Assert.Equal("bob", (string?)row["name"]);
     }
+
+    [Fact]
+    public async Task ServerParameterIsBoundFromTheHookForAWrite()
+    {
+        using var harness = new AdapterHarness(services => services.AddSingleton<IJsonAdapterAuth>(_ => new ServerParamsAuth { Params = new Dictionary<string, object?> { ["userId"] = 2 } }));
+        var (status, body) = await TestHttp.PostAsync(harness.Client, new JsonObject
+        {
+            ["name"] = "renameOwnUser",
+            ["params"] = new JsonObject { ["name"] = "robert" },
+        });
+
+        Assert.Equal(200, status);
+        Assert.Equal(1, (int?)body["affected"]);
+        var (_, read) = await TestHttp.GetAsync(harness.Client, ("name", "getUser"), ("params", """{"id":2}"""));
+        Assert.Equal("robert", (string?)((JsonObject)((JsonArray)read["data"]!)[0]!)["name"]);
+    }
+
+    [Fact]
+    public async Task ClientSentServerParameterIsA400Problem()
+    {
+        using var harness = new AdapterHarness(services => services.AddSingleton<IJsonAdapterAuth>(_ => new ServerParamsAuth { Params = new Dictionary<string, object?> { ["userId"] = 2 } }));
+        using var response = await TestHttp.SendAsync(harness.Client, HttpMethod.Get,
+            "/json_adapter?" + TestHttp.Query(("name", "getOwnUser"), ("params", """{"userId":1}""")));
+        await TestHttp.AssertProblemAsync(response, 400, "bad_request");
+    }
+
+    [Fact]
+    public async Task MissingServerParameterIsA403ProblemAndNeverRuns()
+    {
+        using var harness = new AdapterHarness(configureServices: _ => { });
+        using var response = await TestHttp.SendAsync(harness.Client, HttpMethod.Get,
+            "/json_adapter?" + TestHttp.Query(("name", "getOwnUser")));
+        var body = await TestHttp.AssertProblemAsync(response, 403, "forbidden");
+        Assert.Null(body["data"]);
+    }
+
+    [Fact]
+    public async Task OldStyleHookStillWorksAndSuppliesNothing()
+    {
+        // A hook returning the bare Allow outcome still runs a query
+        // without server parameters...
+        using var harness = new AdapterHarness(services => services.AddSingleton<IJsonAdapterAuth, AllowAllAuth>());
+        var (status, _) = await TestHttp.GetAsync(harness.Client, ("name", "getUser"), ("params", """{"id":1}"""));
+        Assert.Equal(200, status);
+
+        // ...and supplies nothing, so a server-parameter query is refused.
+        using var response = await TestHttp.SendAsync(harness.Client, HttpMethod.Get,
+            "/json_adapter?" + TestHttp.Query(("name", "getOwnUser")));
+        await TestHttp.AssertProblemAsync(response, 403, "forbidden");
+    }
+
 }

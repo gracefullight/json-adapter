@@ -3,14 +3,14 @@ using System.Text.Json;
 namespace JsonAdapter;
 
 /// <summary>
-/// RFC 9457 problem details for v3 errors (contract B.7): type about:blank,
+/// RFC 9457 problem details (contract B.7): type about:blank,
 /// a stable title, the HTTP status and the machine-readable code. detail is
 /// present only when debug is on; SQL, exception text and configuration stay
 /// in the server log otherwise.
 /// </summary>
 public static class JaProblem
 {
-    /// <summary>The content type every v3 error response carries.</summary>
+    /// <summary>The content type every error response carries.</summary>
     public const string ContentType = "application/problem+json; charset=utf-8";
 
     /// <summary>The stable code → title table; the titles match the contract examples.</summary>
@@ -56,10 +56,9 @@ public static class JaProblem
     }
 
     /// <summary>
-    /// Maps an expected refusal onto the v3 problem table. Refusals thrown on
-    /// the v3 paths carry their code and status; anything else derives both
-    /// from the v2-shaped status (405 → wrong_method, 500 → server_error,
-    /// everything else → bad_request).
+    /// Maps an expected refusal onto the problem table: refusals carry
+    /// their code and status; anything else derives both from the refusal
+    /// status (405 → wrong_method, 500 → server_error, else bad_request).
     /// </summary>
     public static (int Status, string Code) OfError(JaError e) =>
         e.ProblemCode is { Length: > 0 } code
@@ -71,7 +70,7 @@ public static class JaProblem
                 _ => (e.Status, "bad_request"),
             };
 
-    /// <summary>Writes a problem response with the safety headers every v3 response carries.</summary>
+    /// <summary>Writes a problem response with the safety headers every response carries.</summary>
     public static async Task WriteAsync(HttpContext http, int status, Dictionary<string, object?> body, CancellationToken cancellationToken, string? requestId = null)
     {
         http.Response.StatusCode = status;
@@ -86,39 +85,3 @@ public static class JaProblem
     }
 }
 
-/// <summary>
-/// A v3 endpoint answer: success JSON written as application/json, or
-/// problem details written as application/problem+json.
-/// </summary>
-public sealed record JaV3Response(int Status, Dictionary<string, object?> Body, bool IsProblem)
-{
-    /// <summary>
-    /// Idempotency replays (contract B.2.4) carry this header: the stored
-    /// body is answered without running the write again.
-    /// </summary>
-    public bool Replayed { get; init; }
-
-    /// <summary>
-    /// The request id of this v3 request (contract B.8), answered as the
-    /// X-Request-Id response header on success, problem and replay alike.
-    /// </summary>
-    public string? RequestId { get; init; }
-
-    public async Task WriteAsync(HttpContext http, CancellationToken cancellationToken)
-    {
-        if (IsProblem)
-        {
-            await JaProblem.WriteAsync(http, Status, Body, cancellationToken, RequestId);
-            return;
-        }
-        if (!string.IsNullOrEmpty(RequestId))
-        {
-            http.Response.Headers["X-Request-Id"] = RequestId;
-        }
-        if (Replayed)
-        {
-            http.Response.Headers["Idempotency-Replayed"] = "true";
-        }
-        await JaResponse.WriteAsync(http, Status, Body, cancellationToken);
-    }
-}

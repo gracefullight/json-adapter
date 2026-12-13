@@ -14,17 +14,17 @@ namespace JsonAdapter.Tests;
 /// different fingerprint mismatches; a failure leaves no key behind;
 /// authorization runs first on every request, replays included.
 /// </summary>
-public sealed class V3IdempotencyTests
+public sealed class IdempotencyTests
 {
     private static JsonObject InsertBody(string name, int age) => new()
     {
-        ["name"] = "v3InsertUser",
+        ["name"] = "insertUser",
         ["params"] = new JsonObject { ["name"] = name, ["age"] = age },
     };
 
     private static async Task<int> CountUsersAsync(AdapterHarness harness)
     {
-        var (_, body) = await V3Http.GetAsync(harness.Client, ("name", "v3ListUsers"));
+        var (_, body) = await TestHttp.GetAsync(harness.Client, ("name", "listUsers"));
         return ((JsonArray)body["data"]!).Count;
     }
 
@@ -89,7 +89,7 @@ public sealed class V3IdempotencyTests
         Assert.Equal(200, (int)first.StatusCode);
 
         using var repeat = await KeyedPostAsync(harness, InsertBody("frank", 23), "order-1003");
-        var body = await V3Http.AssertProblemAsync(repeat, 409, "idempotency_mismatch");
+        var body = await TestHttp.AssertProblemAsync(repeat, 409, "idempotency_mismatch");
         Assert.Null(body["affected"]);
         Assert.Equal(5, await CountUsersAsync(harness));
     }
@@ -105,7 +105,7 @@ public sealed class V3IdempotencyTests
             ["batch"] = new JsonArray(InsertBody("eve", 22), nullName),
         };
         using var failed = await KeyedPostAsync(harness, batch, "order-1004");
-        await V3Http.AssertProblemAsync(failed, 500, "server_error");
+        await TestHttp.AssertProblemAsync(failed, 500, "server_error");
         Assert.Equal(0, await CountKeysAsync(harness));
         Assert.Equal(4, await CountUsersAsync(harness));
 
@@ -121,10 +121,10 @@ public sealed class V3IdempotencyTests
     {
         using var harness = new AdapterHarness(
             services => services.AddSingleton<IJsonAdapterAuth, AllowAllAuth>(),
-            extraConfig: new Dictionary<string, string?> { ["JsonAdapter:V3:Connections:main:IdempotencyTable"] = null });
+            extraConfig: new Dictionary<string, string?> { ["JsonAdapter:Connections:main:IdempotencyTable"] = null });
         using var response = await KeyedPostAsync(harness, InsertBody("eve", 22), "order-1005");
 
-        await V3Http.AssertProblemAsync(response, 400, "bad_request");
+        await TestHttp.AssertProblemAsync(response, 400, "bad_request");
         Assert.Equal(4, await CountUsersAsync(harness));
     }
 
@@ -133,10 +133,10 @@ public sealed class V3IdempotencyTests
     {
         using var harness = new AdapterHarness(
             services => services.AddSingleton<IJsonAdapterAuth, AllowAllAuth>(),
-            extraConfig: new Dictionary<string, string?> { ["JsonAdapter:V3:Connections:main:IdempotencyTable"] = "keys; DROP TABLE users" });
+            extraConfig: new Dictionary<string, string?> { ["JsonAdapter:Connections:main:IdempotencyTable"] = "keys; DROP TABLE users" });
         using var response = await KeyedPostAsync(harness, InsertBody("eve", 22), "order-1006");
 
-        await V3Http.AssertProblemAsync(response, 500, "server_error");
+        await TestHttp.AssertProblemAsync(response, 500, "server_error");
         Assert.Equal(4, await CountUsersAsync(harness));
     }
 
@@ -176,7 +176,7 @@ public sealed class V3IdempotencyTests
 
         flip.Allow = false;
         using var denied = await KeyedPostAsync(harness, InsertBody("eve", 22), "order-1007");
-        await V3Http.AssertProblemAsync(denied, 403, "forbidden");
+        await TestHttp.AssertProblemAsync(denied, 403, "forbidden");
         flip.Allow = true;
         Assert.Equal(5, await CountUsersAsync(harness));
     }
@@ -185,11 +185,8 @@ public sealed class V3IdempotencyTests
     {
         public bool Allow { get; set; } = true;
 
-        public Task<bool> AuthorizeAsync(JsonAdapterAuthContext context, CancellationToken cancellationToken = default)
-            => Task.FromResult(Allow);
-
-        public Task<JsonAdapterAuthResult> AuthorizeV3Async(JsonAdapterAuthContext context, CancellationToken cancellationToken = default)
-            => Task.FromResult(Allow ? JsonAdapterAuthResult.Allow : JsonAdapterAuthResult.Deny);
+        public Task<JsonAdapterAuthOutcome> AuthorizeOutcomeAsync(JsonAdapterAuthContext context, CancellationToken cancellationToken = default)
+            => Task.FromResult(new JsonAdapterAuthOutcome { Result = Allow ? JsonAdapterAuthResult.Allow : JsonAdapterAuthResult.Deny });
     }
 
     [Fact]
@@ -199,7 +196,7 @@ public sealed class V3IdempotencyTests
         foreach (var badKey in new[] { "has space", new string('a', 129) })
         {
             using var response = await KeyedPostAsync(harness, InsertBody("eve", 22), badKey);
-            await V3Http.AssertProblemAsync(response, 400, "bad_request");
+            await TestHttp.AssertProblemAsync(response, 400, "bad_request");
         }
         Assert.Equal(4, await CountUsersAsync(harness));
     }
@@ -210,10 +207,10 @@ public sealed class V3IdempotencyTests
         using var harness = new AdapterHarness(services => services.AddSingleton<IJsonAdapterAuth, AllowAllAuth>());
         // Seed a committed row with no body yet (a request still running),
         // with the fingerprint this exact write produces.
-        var fingerprint = QueryEngineV3.ComputeFingerprintForTest(
+        var fingerprint = QueryEngine.ComputeFingerprint(
             [new Dictionary<string, object?>
             {
-                ["name"] = "v3InsertUser",
+                ["name"] = "insertUser",
                 ["params"] = new Dictionary<string, object?> { ["name"] = "eve", ["age"] = 22L },
                 ["server"] = new Dictionary<string, object?>(),
             }]);
@@ -230,7 +227,7 @@ public sealed class V3IdempotencyTests
         }
 
         using var response = await KeyedPostAsync(harness, InsertBody("eve", 22), "order-1010");
-        await V3Http.AssertProblemAsync(response, 409, "idempotency_in_progress");
+        await TestHttp.AssertProblemAsync(response, 409, "idempotency_in_progress");
         Assert.Equal(4, await CountUsersAsync(harness));
     }
 
@@ -243,7 +240,7 @@ public sealed class V3IdempotencyTests
         using var harness = new AdapterHarness(services => services.AddSingleton<IJsonAdapterAuth>(auth));
         JsonObject Rename() => new()
         {
-            ["name"] = "v3RenameOwnUser",
+            ["name"] = "renameOwnUser",
             ["params"] = new JsonObject { ["name"] = "robert" },
         };
         using var first = await KeyedPostAsync(harness, Rename(), "own-3001");
@@ -251,14 +248,14 @@ public sealed class V3IdempotencyTests
 
         auth.Params = new() { ["userId"] = 3 };
         using var mismatch = await KeyedPostAsync(harness, Rename(), "own-3001");
-        await V3Http.AssertProblemAsync(mismatch, 409, "idempotency_mismatch");
+        await TestHttp.AssertProblemAsync(mismatch, 409, "idempotency_mismatch");
     }
 
     [Fact]
     public async Task ReadIgnoresTheHeader()
     {
         using var harness = new AdapterHarness(services => services.AddSingleton<IJsonAdapterAuth, AllowAllAuth>());
-        using var request = new HttpRequestMessage(HttpMethod.Get, "/json_adapter?name=v3GetUser&params=%7B%22id%22%3A1%7D");
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/json_adapter?name=getUser&params=%7B%22id%22%3A1%7D");
         request.Headers.Add("Idempotency-Key", "not a valid key");
         using var response = await harness.Client.SendAsync(request);
         Assert.Equal(200, (int)response.StatusCode);
@@ -279,6 +276,6 @@ public sealed class V3IdempotencyTests
         request.Content = content;
         request.Headers.Add("Idempotency-Key", "order-1011");
         using var response = await harness.Client.SendAsync(request);
-        await V3Http.AssertProblemAsync(response, 400, "bad_request");
+        await TestHttp.AssertProblemAsync(response, 400, "bad_request");
     }
 }

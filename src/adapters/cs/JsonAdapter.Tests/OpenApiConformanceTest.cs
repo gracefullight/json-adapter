@@ -6,27 +6,23 @@ using Xunit;
 namespace JsonAdapter.Tests;
 
 /// <summary>
-/// Pins the adapter's real responses to docs/openapi.yaml: the OpenAPI
-/// description and the implementation must not drift apart. Every response the
-/// adapter actually produces — a plain read, a paged read, a write, a refusal
-/// and an upload result — is validated against the response schema the spec
-/// declares for its operation. src/adapters/php/tests/OpenApiConformanceTest.php is the
-/// counterpart.
+/// Pins the adapter's real responses to docs/openapi-v3.yaml: reads, paged
+/// reads, writes, the upload result and every problem body must match the
+/// schemas the description declares.
 /// </summary>
 public sealed class OpenApiConformanceTest
 {
-    private static readonly JsonObject Spec = OpenApiSpec.Load("openapi.yaml");
+    private static readonly JsonObject Spec = OpenApiSpec.Load("openapi-v3.yaml");
 
     [Fact]
-    public async Task PlainReadResponseConformsToTheSpec()
+    public async Task ReadResponseConformsToTheSpec()
     {
         using var harness = new AdapterHarness();
-        var (status, body) = await TestHttp.GetAsync(harness.Client,
-            ("ja_type", "getDBFunc"), ("ja_name", "getUser"), ("ja_param[]", "2"));
+        var (status, body) = await TestHttp.GetAsync(harness.Client, ("name", "getUser"), ("params", """{"id":2}"""));
 
         Assert.Equal(200, status);
-        AssertConformsToOperation("/json_adapter", "get", body);
-        AssertConformsToSchema("ReadSuccess", body);
+        OpenApiSpec.AssertConformsToOperation(Spec, "/json_adapter", "get", body);
+        OpenApiSpec.AssertConformsToSchema(Spec, "V3ReadSuccess", body);
     }
 
     [Fact]
@@ -34,40 +30,64 @@ public sealed class OpenApiConformanceTest
     {
         using var harness = new AdapterHarness();
         var (status, body) = await TestHttp.GetAsync(harness.Client,
-            ("ja_type", "getDBFunc"), ("ja_name", "listUsers"),
-            ("ja_paging[page]", "1"), ("ja_paging[size]", "2"));
+            ("name", "listUsers"), ("page", "1"), ("size", "2"));
 
         Assert.Equal(200, status);
-        AssertConformsToOperation("/json_adapter", "get", body);
-        AssertConformsToSchema("PagedReadSuccess", body);
+        OpenApiSpec.AssertConformsToOperation(Spec, "/json_adapter", "get", body);
+        OpenApiSpec.AssertConformsToSchema(Spec, "V3PagedReadSuccess", body);
     }
 
     [Fact]
     public async Task WriteResponseConformsToTheSpec()
     {
         using var harness = new AdapterHarness(services => services.AddSingleton<IJsonAdapterAuth, AllowAllAuth>());
-        var (status, body) = await TestHttp.SendAsync(harness.Client, HttpMethod.Post, new JsonObject
+        var (status, body) = await TestHttp.PostAsync(harness.Client, new JsonObject
         {
-            ["ja_type"] = "setDBFunc",
-            ["ja_name"] = "insertUser",
-            ["ja_param"] = new JsonArray("eve", 99),
+            ["name"] = "insertUser",
+            ["params"] = new JsonObject { ["name"] = "eve", ["age"] = 99 },
         });
 
         Assert.Equal(200, status);
-        AssertConformsToOperation("/json_adapter", "post", body);
-        AssertConformsToSchema("WriteSuccess", body);
+        OpenApiSpec.AssertConformsToOperation(Spec, "/json_adapter", "post", body);
+        OpenApiSpec.AssertConformsToSchema(Spec, "V3WriteSuccess", body);
     }
 
     [Fact]
-    public async Task RefusalResponseConformsToTheSpec()
+    public async Task BatchResponseConformsToTheSpec()
     {
-        using var harness = new AdapterHarness();
-        var (status, body) = await TestHttp.GetAsync(harness.Client,
-            ("ja_type", "getDBFunc"), ("ja_name", "nope"));
+        using var harness = new AdapterHarness(services => services.AddSingleton<IJsonAdapterAuth, AllowAllAuth>());
+        var (status, body) = await TestHttp.PostAsync(harness.Client, new JsonObject
+        {
+            ["batch"] = new JsonArray(
+                new JsonObject
+                {
+                    ["name"] = "insertUser",
+                    ["params"] = new JsonObject { ["name"] = "eve", ["age"] = 99 },
+                },
+                new JsonObject
+                {
+                    ["name"] = "insertUser",
+                    ["params"] = new JsonObject { ["name"] = "frank", ["age"] = 98 },
+                }),
+        });
 
         Assert.Equal(200, status);
-        AssertConformsToOperation("/json_adapter", "get", body);
-        AssertConformsToSchema("Error", body);
+        OpenApiSpec.AssertConformsToOperation(Spec, "/json_adapter", "post", body);
+        OpenApiSpec.AssertConformsToSchema(Spec, "V3BatchSuccess", body);
+    }
+
+    [Fact]
+    public async Task BatchFailedProblemConformsToTheSpec()
+    {
+        using var harness = new AdapterHarness(services => services.AddSingleton<IJsonAdapterAuth, AllowAllAuth>());
+        using var response = await TestHttp.SendAsync(harness.Client, HttpMethod.Post, "/json_adapter",
+            content: TestHttp.Content("""{"batch":[{"name":"insertUser","params":{"name":"eve","age":99},"expect":{"affected":9}}]}""", "application/json"));
+
+        Assert.Equal(409, (int)response.StatusCode);
+        var body = await ProblemBody(response);
+        OpenApiSpec.AssertConformsToSchema(Spec, "V3ProblemDetails", body);
+        Assert.Equal("batch_failed", (string?)body["code"]);
+        Assert.Equal(0, (int?)body["step"]);
     }
 
     [Fact]
@@ -76,18 +96,69 @@ public sealed class OpenApiConformanceTest
         using var harness = new UploadHarness();
         var (status, body) = await harness.UploadAsync("notes.txt", "hello\n"u8.ToArray(), ("folder", "doc"));
 
-        Assert.Equal(200, status);
-        AssertConformsToOperation("/upload", "post", body);
-        AssertConformsToSchema("UploadSuccess", body);
+        Assert.Equal(201, status);
+        OpenApiSpec.AssertConformsToResponse(Spec, "/upload", "post", "201", "application/json", body);
+        OpenApiSpec.AssertConformsToSchema(Spec, "V3UploadSuccess", body);
     }
 
-    private static void AssertConformsToOperation(string path, string method, JsonObject body)
+    [Fact]
+    public async Task UnknownQueryProblemConformsToTheSpec()
     {
-        OpenApiSpec.AssertConformsToOperation(Spec, path, method, body);
+        using var harness = new AdapterHarness();
+        using var response = await TestHttp.SendAsync(harness.Client, HttpMethod.Get,
+            "/json_adapter?" + TestHttp.Query(("name", "nope")));
+
+        Assert.Equal(404, (int)response.StatusCode);
+        OpenApiSpec.AssertConformsToSchema(Spec, "V3ProblemDetails", await ProblemBody(response));
     }
 
-    private static void AssertConformsToSchema(string name, JsonObject body)
+    [Fact]
+    public async Task BadRequestProblemConformsToTheSpec()
     {
-        OpenApiSpec.AssertConformsToSchema(Spec, name, body);
+        using var harness = new AdapterHarness();
+        using var response = await TestHttp.SendAsync(harness.Client, HttpMethod.Get,
+            "/json_adapter?" + TestHttp.Query(("name", "getUser")));
+
+        Assert.Equal(400, (int)response.StatusCode);
+        OpenApiSpec.AssertConformsToSchema(Spec, "V3ProblemDetails", await ProblemBody(response));
+    }
+
+    [Fact]
+    public async Task WrongMethodProblemConformsToTheSpec()
+    {
+        using var harness = new AdapterHarness();
+        using var response = await TestHttp.SendAsync(harness.Client, HttpMethod.Get,
+            "/json_adapter?" + TestHttp.Query(("name", "insertUser")));
+
+        Assert.Equal(405, (int)response.StatusCode);
+        OpenApiSpec.AssertConformsToSchema(Spec, "V3ProblemDetails", await ProblemBody(response));
+    }
+
+    [Fact]
+    public async Task UnsupportedTypeProblemConformsToTheSpec()
+    {
+        using var harness = new AdapterHarness(services => services.AddSingleton<IJsonAdapterAuth, AllowAllAuth>());
+        using var response = await TestHttp.SendAsync(harness.Client, HttpMethod.Post, "/json_adapter",
+            content: TestHttp.Content("name=insertUser", "application/x-www-form-urlencoded"));
+
+        Assert.Equal(415, (int)response.StatusCode);
+        OpenApiSpec.AssertConformsToSchema(Spec, "V3ProblemDetails", await ProblemBody(response));
+    }
+
+    [Fact]
+    public async Task ForbiddenProblemConformsToTheSpec()
+    {
+        using var harness = new AdapterHarness(services => services.AddSingleton<IJsonAdapterAuth, DenyAllAuth>());
+        using var response = await TestHttp.SendAsync(harness.Client, HttpMethod.Post, "/json_adapter",
+            content: TestHttp.Content("""{"name":"insertUser","params":{"name":"eve","age":1}}""", "application/json"));
+
+        Assert.Equal(403, (int)response.StatusCode);
+        OpenApiSpec.AssertConformsToSchema(Spec, "V3ProblemDetails", await ProblemBody(response));
+    }
+
+    private static async Task<JsonObject> ProblemBody(HttpResponseMessage response)
+    {
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        return Assert.IsType<JsonObject>(JsonNode.Parse(await response.Content.ReadAsStringAsync()));
     }
 }
