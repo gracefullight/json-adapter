@@ -36,9 +36,13 @@ JsonAdapter는 jQuery를 요구하지 않습니다. 요청은 `fetch`와 native 
 
 ## 설치
 
-패키지는 npm 레지스트리에 배포되지 않으므로
-`npm install @gracefullight/json-adapter`는 동작하지 않습니다. 대신
-GitHub에서 설치하세요. 패키지의 `prepare` 스크립트가 설치 중에
+npm에서 설치합니다:
+
+``` bash
+npm install @gracefullight/json-adapter
+```
+
+GitHub에서 직접 설치할 수도 있습니다. 패키지의 `prepare` 스크립트가 설치 중에
 `npm run build`를 실행하므로 그 후에는 `dist/`가 있습니다:
 
 ``` bash
@@ -435,8 +439,15 @@ npm run build
 Conventional Commits로 커밋하면 됩니다. release-please가 다음 버전 범프
 (`package.json`, `package-lock.json`, `CHANGELOG.md`)를 담은 릴리스 pull
 request를 계속 갱신하고, 그 PR을 병합하면 릴리스가 만들어지며 워크플로가
-번들을 빌드해 GitHub 릴리스에 첨부합니다. npm에는 아무것도 배포되지 않습니다.
-버전 범프 PR, 태그, 릴리스를 손으로 만드는 절차는 없습니다.
+번들을 빌드해 GitHub 릴리스에 첨부한 뒤 `@gracefullight/json-adapter`를 npm에도
+배포합니다. npm 배포는 [trusted publishing](https://docs.npmjs.com/trusted-publishers)을
+씁니다. 잡에 `id-token: write`를 주고 토큰이나 시크릿 없이 평범한 `npm publish`를
+실행하며, 패키지가 공개이고 저장소가 공개이며 GitHub 호스티드 러너에서 돌기 때문에
+provenance가 자동으로 붙습니다. 그 버전이 이미 npm에 있으면(예를 들어 잡을 다시
+실행한 경우) 배포 단계는 그 사실을 알리고 실패하지 않습니다. 이 워크플로 파일의
+이름을 바꾸면 npmjs.com에 설정된 trusted publisher를 맞춰 갱신하기 전까지 npm
+배포가 중단됩니다. npm trusted publishing은 워크플로 파일명(`release.yml`)에
+묶여 있습니다. 버전 범프 PR, 태그, 릴리스를 손으로 만드는 절차는 없습니다.
 
 기본 `GITHUB_TOKEN`으로 열린 pull request는 다른 워크플로를 시작하지 않으므로
 릴리스 PR에서는 CI가 혼자 실행되지 않습니다. 검사가 필요하면 그 PR을 사람으로

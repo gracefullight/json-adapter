@@ -36,10 +36,14 @@ promises.
 
 ## Install
 
-The package is not published to the npm registry, so
-`npm install @gracefullight/json-adapter` does not work. Install it from
-GitHub instead. The package's `prepare` script runs `npm run build` during
-install, so `dist/` exists afterwards:
+From npm:
+
+``` bash
+npm install @gracefullight/json-adapter
+```
+
+Or install it directly from GitHub. The package's `prepare` script runs
+`npm run build` during install, so `dist/` exists afterwards:
 
 ``` bash
 npm install github:gracefullight/json-adapter
@@ -495,8 +499,16 @@ and `.release-please-manifest.json`). Use Conventional Commits on `main` —
 release-please keeps a release pull request open with the next version bump
 (`package.json`, `package-lock.json`, `CHANGELOG.md`); merging it cuts the
 release, and the workflow then builds the bundles and attaches them to the
-GitHub release. Nothing is published to npm. There is no manual version-bump
-pull request, tag or release step.
+GitHub release, then publishes `@gracefullight/json-adapter` to npm as well.
+The npm publish uses [trusted publishing](https://docs.npmjs.com/trusted-publishers):
+the job has `id-token: write`, runs a plain `npm publish` with no token or
+secret, and gets provenance automatically because the package is public, the
+repository is public and the runner is GitHub-hosted. If that version is
+already on npm (for example when the job is re-run) the publish step says so
+and succeeds instead of failing. Renaming this workflow file breaks npm
+publishing until the trusted publisher configured on npmjs.com is updated to
+match — npm trusted publishing is bound to the workflow filename (`release.yml`).
+There is no manual version-bump pull request, tag or release step.
 
 A pull request opened with the default `GITHUB_TOKEN` does not start other
 workflows, so CI does not run on the release pull request by itself. To get
