@@ -7,10 +7,10 @@ Response.CodePage = 65001
 ' Deploy next to the built JsonAdapter script, with a config.asp beside it
 ' (copy config.example.asp). Contract: docs/backend-contract.md.
 '
-' Classic ASP cannot run in GitHub Actions, so this adapter is verified
-' only by the static checks (scripts/check-asp.py) and by manual runs
-' against the shared conformance suite on a Windows/IIS machine (see
-' ../../../conformance/README.md). Test in your IIS environment before
+' This adapter is verified by the static checks (scripts/check-asp.py)
+' and by the conformance suite on IIS Express in CI (the
+' asp-conformance job) and by hand (see ../../../conformance/README.md).
+' Test in your IIS environment before
 ' production use.
 %>
 <!--#include file="inc/ja_json.asp"-->
