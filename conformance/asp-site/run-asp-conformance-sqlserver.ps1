@@ -269,6 +269,7 @@ try {
     $suiteProc = Start-Process -FilePath 'powershell.exe' -ArgumentList ($innerArgs -join ' ') -NoNewWindow -PassThru
     $probeUrl = "http://127.0.0.1:$Port/json_adapter.asp?name=jaSlowProbe&params=%7B%7D"
     $probeDone = $false
+    $lastProbe = 'no answer yet'
     for ($poll = 1; $poll -le 120 -and -not $probeDone; $poll++) {
         if ($suiteProc.HasExited) { break }
         try {
@@ -283,9 +284,11 @@ try {
                 $body = $reader.ReadToEnd()
                 $reader.Close()
             } else {
+                $lastProbe = "poll ${poll}: no HTTP answer ($($_.Exception.Message))"
                 continue
             }
         }
+        $lastProbe = "poll ${poll}: status $status body $body"
         if ($status -eq 504 -and $body -match '"code"\s*:\s*"timeout"' -and $body -match '"title"\s*:\s*"Query timeout"') {
             Write-Host "time-limit probe: 504 timeout as expected (poll $poll)"
             $probeDone = $true
@@ -294,11 +297,16 @@ try {
         if ($status -eq 200) {
             throw "time-limit probe: jaSlowProbe answered 200 (not stopped by its 1s limit): $body"
         }
+        Write-Host "time-limit probe $lastProbe"
     }
     $suiteProc.WaitForExit()
+    # Start-Process without -Wait can leave ExitCode empty in this host;
+    # refresh the handle so the exit code is read reliably.
+    $suiteProc.Refresh()
     $exitCode = $suiteProc.ExitCode
+    if ($null -eq $exitCode) { $exitCode = -1 }
     if (-not $probeDone) {
-        throw "time-limit probe: no 504 timeout answer while the suite ran (suite exit $exitCode)"
+        throw "time-limit probe: no 504 timeout answer while the suite ran (suite exit $exitCode; last: $lastProbe)"
     }
     if ($exitCode -ne 0) {
         Write-Host "run-asp-conformance.ps1 (-SqlServer) exit code: $exitCode"
