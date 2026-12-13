@@ -276,10 +276,13 @@ function Invoke-ExpressInstall {
     # while a forked child (provjobd.exe) extracts and downloads — on
     # this runner that child dies silently and the media directory
     # stays empty. A direct /ACTION=Install instead: the bootstrapper
-    # downloads its payload inline (paced by bounded connection polls
-    # below) and installs in the same run, with no media directory to
-    # poll for setup.exe. The whole install is one real process whose
-    # exit code and captured output drive everything.
+    # downloads its payload inline and installs in the same run, with
+    # no media directory to poll for setup.exe. The whole install is
+    # one real process whose exit code and captured output drive
+    # everything. (Run 27 proved the bootstrapper accepts only its own
+    # /ACTION//MEDIAPATH//MEDIATYPE//Language settings — full setup.exe
+    # switches like /FEATURES are rejected — so if the direct install
+    # also forks and dies, the extracted setup.exe route is next.)
     $installLogDir = Join-Path $downloadDir 'install-logs'
     New-Item -ItemType Directory -Force $installLogDir | Out-Null
     $bootArgs = '/quiet /ACTION=Install /FEATURES=SQLEngine /INSTANCENAME=MSSQLLocalDB ' +
