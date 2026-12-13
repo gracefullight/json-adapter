@@ -1,0 +1,33 @@
+{
+  "name": "148-paging-keeps-order-by",
+  "description": "A paged read keeps the query's own ORDER BY (contract B.6): listUsersByAgeDesc orders by age DESC, id DESC, so page 1 is the two oldest users and page 2 the rest, in that exact order, with the seeded total. Dropping the ORDER BY (as the SQL Server offset_fetch wrap once did, error 1033) would page in key order instead and fail both pages.",
+  "state": "seed",
+  "request": {
+    "method": "GET",
+    "query": { "name": "listUsersByAgeDesc", "params": {}, "page": 1, "size": 2 }
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "data": [
+        { "id": 4, "name": "dave", "age": 50, "status": "active" },
+        { "id": 2, "name": "bob", "age": 40, "status": "active" }
+      ],
+      "page": { "page": 1, "size": 2, "total": 4 }
+    }
+  },
+  "after": {
+    "method": "GET",
+    "query": { "name": "listUsersByAgeDesc", "params": {}, "page": 2, "size": 2 }
+  },
+  "expect_after": {
+    "status": 200,
+    "body": {
+      "data": [
+        { "id": 1, "name": "alice", "age": 30, "status": "active" },
+        { "id": 3, "name": "carol", "age": 20, "status": "inactive" }
+      ],
+      "page": { "page": 2, "size": 2, "total": 4 }
+    }
+  }
+}

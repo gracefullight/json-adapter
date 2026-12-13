@@ -222,7 +222,7 @@ jobs:
   # 0.99991, which conformance/asp-site/run-asp-conformance.ps1 downloads
   # pinned by SHA-256, verifies, and extracts (never runs its installer).
   # The script serves 127.0.0.1 only and returns the runner's exit code, so
-  # any of the 147 cases failing fails this job.
+  # any of the 148 cases failing fails this job.
   asp-conformance:
     runs-on: windows-2022
     steps:
@@ -249,7 +249,7 @@ jobs:
           if-no-files-found: warn
 
   # Classic ASP conformance on IIS Express + SQL Server Express — the
-  # SQL Server counterpart of asp-conformance above (same 147 cases
+  # SQL Server counterpart of asp-conformance above (same 148 cases
   # through SQLOLEDB, the offset_fetch paging dialect and the SQL Server
   # schema variant), plus one real-time-limit check: a statement stopped
   # by its configured limit answers 504 timeout (contract B.3.1), which
@@ -264,7 +264,7 @@ jobs:
   # 16.0.1000.6 (silent install, /IACCEPTSQLSERVERLICENSETERMS). It then
   # creates ja_conf_main/ja_conf_other, runs the suite, and stops the
   # service it started. timeout-minutes bounds the job so a hung install
-  # can never run for hours. Any of the 147 cases (or the timeout probe)
+  # can never run for hours. Any of the 148 cases (or the timeout probe)
   # failing fails this job.
   asp-sqlserver-conformance:
     runs-on: windows-2022

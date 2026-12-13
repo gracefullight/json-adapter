@@ -140,6 +140,13 @@
       "sql": "SELECT id, name, age, status FROM users WHERE status = 'active' ORDER BY id",
       "params": []
     },
+    "listUsersByAgeDesc": {
+      "kind": "read",
+      "connection": "main",
+      "sql": "SELECT id, name, age, status FROM users WHERE {filters} ORDER BY age DESC, id DESC",
+      "params": [],
+      "filters": ["id", "name", "age", "status"]
+    },
     "cappedList": {
       "kind": "read",
       "connection": "main",

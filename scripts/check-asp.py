@@ -464,6 +464,20 @@ else:
         BAD.append(engine_path + ": JaExecutePaged must compare fetched counts with CLng, not CInt")
     if "CInt(total)" in paged_body or "CInt(pageSize)" in paged_body:
         BAD.append(engine_path + ": JaExecutePaged must read counts with CLng, never CInt")
+    # offset_fetch never throws the author's ORDER BY away (error 1033
+    # fix): with a top-level ORDER BY the page query is the original
+    # statement with OFFSET/FETCH appended, the COUNT's copy is stripped,
+    # and only the no-ORDER-BY path wraps with ORDER BY (SELECT NULL).
+    for needle, why in (
+        ("JaTopLevelOrderByPos", "the offset_fetch page query must keep a top-level ORDER BY (JaTopLevelOrderByPos)"),
+        ('" OFFSET ? ROWS FETCH NEXT ? ROWS ONLY"', "the offset_fetch page query with an ORDER BY must append OFFSET/FETCH to the original statement"),
+    ):
+        if needle not in paged_body:
+            BAD.append(engine_path + ": JaExecutePaged: " + why + ": " + needle)
+    if paged_body.count("AS ja_count") != 1:
+        BAD.append(engine_path + ": JaExecutePaged must build exactly one COUNT wrap (the stripped copy)")
+    if '''InStr(1, CStr(sqlText), " ORDER BY ", vbTextCompare)''' in engine_text:
+        BAD.append(engine_path + ": the first-match ORDER BY substring search must not come back (it cuts inside subqueries and misses newline/tab separators)")
 
 snapshot_match = re.search(r"Function JaDbmsNameIsSnapshotDb.*?End Function", engine_text, re.S)
 if not snapshot_match:

@@ -1,7 +1,7 @@
 # Shared conformance suite
 
 One language-neutral fixture and one JSON file per case describe the whole
-contract (docs/backend-contract.md Part B). The suite holds 147 cases. Every adapter — PHP,
+contract (docs/backend-contract.md Part B). The suite holds 148 cases. Every adapter — PHP,
 .NET, JSP today, Classic ASP on IIS Express — runs the same
 cases, so behaviour drift between adapters is caught by the suite rather
 than noticed by a person.
@@ -364,7 +364,7 @@ skipped.
 ### Running the SQL Server suite in CI
 
 The `asp-sqlserver-conformance` job in `.github/workflows/ci.yml` runs
-the same 147 cases against IIS Express + SQL Server Express through
+the same 148 cases against IIS Express + SQL Server Express through
 SQLOLEDB (`conformance/asp-site/run-asp-conformance-sqlserver.ps1`,
 which delegates the scratch-site build to `run-asp-conformance.ps1
 -SqlServer`): the generated config keeps the `offset_fetch` paging
