@@ -394,17 +394,21 @@ try {
     Write-Host "whoami: $((& whoami 2>&1 | Out-String).Trim()) USERPROFILE=$env:USERPROFILE"
     Write-LocalDbInventory
 
-    # The image's SqlLocalDB.exe ships without its engine (runs 2-11:
-    # Tools-only copy, no sqlservr.exe, no registry keys, connections
-    # refused). Install the pinned Express engine when it is absent;
-    # with an engine present this is skipped entirely.
+    # Probe the engine before anything else. A failed probe with NO
+    # engine binaries must install first (the image's SqlLocalDB.exe is
+    # tools-only); a failed probe WITH binaries falls through to the
+    # create/start dance below, which is for slow/dead starts.
     if (-not (Test-EnginePresent)) {
         Write-Host "no LocalDB engine binaries found; installing pinned SQL Server 2022 Express (LocalDB)"
         Invoke-ExpressInstall -WorkDir $WorkDir
         if (-not (Test-EnginePresent)) {
             throw "Express install completed but no sqlservr.exe appeared beside any SqlLocalDB.exe; see the install logs under $WorkDir\downloads"
         }
-        Write-Host "LocalDB engine now present"
+        # The install lays down its own SqlLocalDB.exe (160\Tools\Binn);
+        # use the newest copy from here on so info/start/delete talk to
+        # the installed engine's registry view.
+        $sqlLocalDbExe = Find-SqlLocalDbExe
+        Write-Host "LocalDB engine now present; SqlLocalDB.exe: $sqlLocalDbExe"
     }
 
     # Probe first, before any explicit start: connecting to an
