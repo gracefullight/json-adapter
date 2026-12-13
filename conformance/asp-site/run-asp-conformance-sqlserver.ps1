@@ -119,10 +119,9 @@ function Wait-ForLocalDbInstance {
     # Bounded poll of real SqlLocalDB.exe info calls (each call has the
     # process's own bounded runtime); never a waiting command.
     for ($i = 1; $i -le $Attempts; $i++) {
-        $out = & $Exe info $Name 2>$null
+        $out = & $Exe info $Name 2>&1 | Out-String
         if ($LASTEXITCODE -eq 0) {
-            $text = ($out | Out-String)
-            if ($text -match 'Status:\s+Running') { return $true }
+            if ($out -match 'Status:\s+Running') { return $true }
         }
     }
     return $false
@@ -181,26 +180,32 @@ try {
     # (SqlLocalDB.exe create <name> 15.0, then an explicit start); a bare
     # create defaults the instance version, which can resolve to an
     # engine the image lacks, so pin the major version the runner ships.
-    $infoOut = & $sqlLocalDbExe info $InstanceName 2>&1
-    if ($LASTEXITCODE -ne 0) {
+    # -ErrorAction/wrapping: SqlLocalDB.exe's non-zero info exit writes a
+    # NativeCommandError record under Stop when redirected; run the probes
+    # with SilentlyContinue so the output + exit code drive the logic.
+    $infoOut = & $sqlLocalDbExe info $InstanceName 2>&1 | Out-String
+    $infoCode = $LASTEXITCODE
+    if ($infoCode -ne 0) {
         $createOut = Invoke-SqlLocalDb -Exe $sqlLocalDbExe -Arguments @('create', $InstanceName, '15.0')
         $instanceCreated = $true
         Write-Host "created LocalDB instance $InstanceName`: $createOut"
     }
-    $infoOut = & $sqlLocalDbExe info $InstanceName 2>&1
+    $infoOut = & $sqlLocalDbExe info $InstanceName 2>&1 | Out-String
     if ($LASTEXITCODE -ne 0) { throw "SqlLocalDB instance $InstanceName is not usable: $infoOut" }
     Write-Host "LocalDB instance $InstanceName info:`n$($infoOut | Out-String)"
-    if (($infoOut | Out-String) -notmatch 'Status:\s+Running') {
-        $startOut = & $sqlLocalDbExe start $InstanceName 2>&1
-        if ($LASTEXITCODE -ne 0) {
+    if ($infoOut -notmatch 'Status:\s+Running') {
+        $startOut = & $sqlLocalDbExe start $InstanceName 2>&1 | Out-String
+        $startCode = $LASTEXITCODE
+        if ($startCode -ne 0) {
             # The recipe some images need before a first start: share the
             # instance (SQLOLEDB then connects through the named pipe and
             # auto-starts it), then start explicitly. Bounded real calls
             # only; a still-failing start keeps the full output in the log.
-            Write-Host "start via named pipe failed ($LASTEXITCODE): $startOut; retrying with an explicit share"
-            $shareOut = & $sqlLocalDbExe share $InstanceName '(localdb)\' $InstanceName 2>&1
-            Write-Host "share output (exit $LASTEXITCODE): $shareOut"
-            $startOut2 = & $sqlLocalDbExe start $InstanceName 2>&1
+            Write-Host "start failed ($startCode): $startOut; retrying with an explicit share"
+            $shareOut = & $sqlLocalDbExe share $InstanceName '(localdb)\' $InstanceName 2>&1 | Out-String
+            $shareCode = $LASTEXITCODE
+            Write-Host "share output (exit $shareCode): $shareOut"
+            $startOut2 = & $sqlLocalDbExe start $InstanceName 2>&1 | Out-String
             if ($LASTEXITCODE -ne 0) {
                 throw "LocalDB instance $InstanceName could not be started. First start: $startOut | share: $shareOut | second start: $startOut2"
             }
