@@ -5,10 +5,10 @@
 ' auth hook are described in README.md; the full contract lives in
 ' ../../../docs/backend-contract.md.
 '
-' Classic ASP cannot run in GitHub Actions, so this adapter is verified
-' only by the static checks (scripts/check-asp.py) and by manual runs
-' against the shared conformance suite on a Windows/IIS machine (see
-' ../../../conformance/README.md). Test it in your IIS environment.
+' This adapter is verified by the static checks (scripts/check-asp.py)
+' and by the conformance suite on IIS Express in CI (the
+' asp-conformance job) and by hand (see ../../../conformance/README.md).
+' Test it in your IIS environment.
 '
 ' Every setting lives at the top level of the returned dictionary. An old
 ' configuration shape (a nested block, a separate queries dictionary, the

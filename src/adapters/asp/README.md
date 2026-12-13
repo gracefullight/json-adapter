@@ -2,7 +2,7 @@
 
 This is the Classic ASP (VBScript) implementation of the JsonAdapter backend contract ([../../../docs/backend-contract.md](../../../docs/backend-contract.md)) for IIS.
 
-Classic ASP cannot run in GitHub Actions in this repository, so this adapter has no CI runtime test. It is covered by the static checks in [`scripts/check-asp.py`](../../../scripts/check-asp.py) and was executed for real against the shared conformance suite on a Windows machine with IIS Express (69/69 cases pass; exact repeat steps in [`../../../conformance/README.md`](../../../conformance/README.md)). Still review it and run the manual checklist below in your IIS/Classic ASP environment before production use.
+This adapter runs in CI: the `asp-conformance` job in `.github/workflows/ci.yml` executes the shared conformance suite (140 cases) against it on IIS Express + SQLite through ODBC on a GitHub-hosted Windows runner, using [`conformance/asp-site/run-asp-conformance.ps1`](../../../conformance/asp-site/run-asp-conformance.ps1) — the same script runs it by hand on a developer machine (see [`../../../conformance/README.md`](../../../conformance/README.md)). It is also covered by the static checks in [`scripts/check-asp.py`](../../../scripts/check-asp.py). Still review it and run the manual checklist below in your IIS/Classic ASP environment before production use.
 
 ## Files
 
@@ -390,7 +390,7 @@ Run these against a deployed `config.asp` pointing at a disposable test database
 
 ## Known limitations / manual verification notes
 
-- This adapter was authored from the PHP reference and contract. It has been run for real against the shared conformance suite on IIS Express with SQLite through MSDASQL (see `../../../conformance/README.md` for the repeat steps) — the SQL Server (`SCOPE_IDENTITY`) path still awaits a first live run. Test in your own IIS + Classic ASP + ADO environment before production use.
+- This adapter was authored from the PHP reference and contract. It has been run for real against the shared conformance suite on IIS Express with SQLite through MSDASQL — in CI (the `asp-conformance` job, via `../../../conformance/asp-site/run-asp-conformance.ps1`) and by hand with the same script (see `../../../conformance/README.md`); the SQL Server (`SCOPE_IDENTITY`) path still awaits a first live run. Test in your own IIS + Classic ASP + ADO environment before production use.
 - VBScript has no native CSPRNG. `JaRandomHex` prefers `CAPICOM.Utilities.GetRandom`, then the .NET `RNGCryptoServiceProvider` when `mscorlib` is registered for COM interop, then `Scriptlet.TypeLib` GUIDs, and only falls back to `Rnd()` (logged) when none is available. The collision check on the stored file name stays in every case.
 - MIME detection is magic-bytes based for the configured types (PNG/JPEG/GIF/WEBP/PDF and text heuristics). Extend `JaDetectMime` if you add types.
 - Paging `dialect="offset_fetch"` uses SQL Server 2012+ syntax. Use `"limit"` for MySQL/PostgreSQL/SQLite.
