@@ -4,7 +4,12 @@
   "state": "seed",
   "request": {
     "method": "GET",
-    "query": { "name": "listUsersByAgeDesc", "params": {}, "page": 1, "size": 2 }
+    "query": {
+      "name": "listUsersByAgeDesc",
+      "params": {},
+      "page": 1,
+      "size": 2
+    }
   },
   "expect": {
     "status": 200,
@@ -18,7 +23,12 @@
   },
   "after": {
     "method": "GET",
-    "query": { "name": "listUsersByAgeDesc", "params": {}, "page": 2, "size": 2 }
+    "query": {
+      "name": "listUsersByAgeDesc",
+      "params": {},
+      "page": 2,
+      "size": 2
+    }
   },
   "expect_after": {
     "status": 200,
