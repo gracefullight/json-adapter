@@ -45,7 +45,14 @@ public sealed class JsonAdapterFactory : WebApplicationFactory<Program>
             Directory.CreateDirectory(UploadDir);
         }
         SeedDatabase();
-        config = BuildConfig(DbFile, UploadDir, debug);
+        // An isolated factory's in-memory config is the only source (the
+        // conformance harness builds its world from the fixture manifest),
+        // so the base queries must not leak in beside it: under the one
+        // top-level Queries section they would share names with the
+        // manifest queries and read as duplicates.
+        config = isolateConfig
+            ? new Dictionary<string, string?>()
+            : BuildConfig(DbFile, UploadDir, debug);
         if (extraConfig is not null)
         {
             foreach (var (key, value) in extraConfig)
