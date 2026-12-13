@@ -371,7 +371,7 @@ internal sealed class CapturingProvider : DbProviderFactory
         public override string? SourceColumn { get; set; }
         public override bool SourceColumnNullMapping { get; set; }
         public override object? Value { get; set; }
-        public override bool ResetDbType() => false;
+        public override void ResetDbType() { }
     }
 
     private sealed class CapturingParameterCollection : DbParameterCollection
@@ -432,8 +432,7 @@ internal sealed class CapturingProvider : DbProviderFactory
         public override byte GetByte(int ordinal) => throw new IndexOutOfRangeException();
         public override long GetBytes(int ordinal, long fieldOffset, byte[]? buffer, int bufferIndex, int bufferLength) => throw new IndexOutOfRangeException();
         public override char GetChar(int ordinal) => throw new IndexOutOfRangeException();
-        public override long GetChar(int ordinal, long fieldOffset, char[]? buffer, int bufferIndex, int bufferLength) => throw new IndexOutOfRangeException();
-        public override IDataReader GetData(int ordinal) => throw new NotSupportedException();
+        public override long GetChars(int ordinal, long fieldOffset, char[]? buffer, int bufferIndex, int bufferLength) => throw new IndexOutOfRangeException();
         public override string GetDataTypeName(int ordinal) => throw new IndexOutOfRangeException();
         public override DateTime GetDateTime(int ordinal) => throw new IndexOutOfRangeException();
         public override decimal GetDecimal(int ordinal) => throw new IndexOutOfRangeException();
@@ -444,6 +443,6 @@ internal sealed class CapturingProvider : DbProviderFactory
         public override int GetInt32(int ordinal) => throw new IndexOutOfRangeException();
         public override long GetInt64(int ordinal) => throw new IndexOutOfRangeException();
         public override string GetString(int ordinal) => throw new IndexOutOfRangeException();
-        public override IEnumerator GetEnumerator() => throw new NotSupportedException();
+        public override System.Collections.IEnumerator GetEnumerator() => throw new NotSupportedException();
     }
 }
