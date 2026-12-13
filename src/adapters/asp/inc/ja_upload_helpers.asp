@@ -308,25 +308,54 @@ End Function
 
 Function JaLooksLikeCsv(bytes)
     ' Simple heuristic: contains comma and newline, and looks like text.
+    ' Byte search (InStrB) over the whole byte array: converting the
+    ' whole upload to text just to look for a comma and a newline
+    ' would reintroduce the whole-body conversion cost the multipart
+    ' parser no longer pays.
     On Error Resume Next
-    Dim stm, txt
-    Set stm = Server.CreateObject("ADODB.Stream")
-    stm.Mode = 3
-    stm.Type = 1
-    stm.Open
-    stm.Write bytes
-    stm.Position = 0
-    stm.Type = 2
-    stm.Charset = "utf-8"
-    txt = stm.ReadText
-    stm.Close
-    Set stm = Nothing
+    Dim commaBytes, lfBytes, crBytes, hasComma, hasNewline
+    commaBytes = JaCsvNeedle(",")
+    lfBytes = JaCsvNeedle(vbLf)
+    crBytes = JaCsvNeedle(vbCr)
+    If Err.Number <> 0 Then
+        Err.Clear
+        JaLooksLikeCsv = False
+        Exit Function
+    End If
+    hasComma = InStrB(1, bytes, commaBytes, vbBinaryCompare) > 0
+    If Err.Number <> 0 Then
+        Err.Clear
+        JaLooksLikeCsv = False
+        Exit Function
+    End If
+    hasNewline = InStrB(1, bytes, lfBytes, vbBinaryCompare) > 0
+    If hasNewline = False Then
+        hasNewline = InStrB(1, bytes, crBytes, vbBinaryCompare) > 0
+    End If
     If Err.Number <> 0 Then
         Err.Clear
         JaLooksLikeCsv = False
         Exit Function
     End If
     On Error GoTo 0
-    JaLooksLikeCsv = (InStr(txt, ",") > 0 And (InStr(txt, vbLf) > 0 Or InStr(txt, vbCr) > 0))
+    JaLooksLikeCsv = hasComma And hasNewline
+End Function
+
+' One ASCII character as a single-byte array, for InStrB needles in
+' JaLooksLikeCsv: written through a windows-1252 text stream and read
+' back binary (one character is one byte in that charset).
+Function JaCsvNeedle(charText)
+    Dim stm
+    Set stm = Server.CreateObject("ADODB.Stream")
+    stm.Mode = 3
+    stm.Type = 2
+    stm.Open
+    stm.Charset = "windows-1252"
+    stm.WriteText CStr(charText), 0
+    stm.Position = 0
+    stm.Type = 1
+    JaCsvNeedle = stm.Read
+    stm.Close
+    Set stm = Nothing
 End Function
 %>

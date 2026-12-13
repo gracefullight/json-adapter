@@ -7,6 +7,15 @@
 '   parts("error") = "" on success, or message
 '   parts("file")  = Dictionary { filename, bytes } (first file field named "file")
 '   parts("<name>") = Dictionary { value } for text fields
+'
+' Boundary and header positions are found on the byte array itself
+' (InStrB over a byte needle), never by converting the whole body to
+' text: 1-based byte positions from InStrB are directly byte offsets
+' into bodyBytes. Only each part's small header block is converted to
+' text (windows-1252, via a CopyTo slice of the binary stream). Part
+' content is still sliced out of the binary stream by byte offset
+' (JaStreamSliceBytes/JaStreamSliceText), so no file byte ever passes
+' through a text conversion.
 
 Function JaParseMultipart(bodyBytes, boundary)
     Dim result
@@ -15,22 +24,7 @@ Function JaParseMultipart(bodyBytes, boundary)
 
     On Error Resume Next
 
-    ' The string form is used only to find positions (boundary, header
-    ' end): with a single-byte charset one character is one byte, so a
-    ' character position in bodyIso IS a byte offset into bodyBytes,
-    ' even for a byte whose character is not reversible. Part content
-    ' is never taken from the string form — it is sliced out of the
-    ' binary stream by position (JaStreamSliceBytes/JaStreamSliceText),
-    ' so no file byte ever passes through a text conversion.
-    Dim bodyIso, bodyStream
-    bodyIso = JaBytesToIso8859(bodyBytes)
-    If Err.Number <> 0 Then
-        result("error") = "failed to read upload body: " & Err.Description
-        Err.Clear
-        On Error GoTo 0
-        Set JaParseMultipart = result
-        Exit Function
-    End If
+    Dim bodyStream
     Set bodyStream = Server.CreateObject("ADODB.Stream")
     bodyStream.Mode = 3
     bodyStream.Type = 1 ' binary
@@ -46,12 +40,33 @@ Function JaParseMultipart(bodyBytes, boundary)
         Exit Function
     End If
 
-    Dim delim, closeDelim
+    ' Byte needles for the delimiter and the header terminator, built
+    ' through a windows-1252 text stream (single-byte charset: one
+    ' character is one byte, and every delimiter byte is ASCII).
+    Dim delim, delimBytes, closeSeq, closeBytes, crlfBytes, crlfCrlfBytes
     delim = "--" & boundary
-    closeDelim = delim & "--"
+    closeSeq = delim & "--"
+    delimBytes = JaTextToBytes(delim)
+    closeBytes = JaTextToBytes(closeSeq)
+    crlfBytes = JaTextToBytes(vbCrLf)
+    crlfCrlfBytes = JaTextToBytes(vbCrLf & vbCrLf)
+    If Err.Number <> 0 Then
+        result("error") = "failed to read upload body: " & Err.Description
+        Err.Clear
+        bodyStream.Close
+        Set bodyStream = Nothing
+        On Error GoTo 0
+        Set JaParseMultipart = result
+        Exit Function
+    End If
+
+    Dim bodyLen, delimLen, closeLen
+    bodyLen = LenB(bodyBytes)
+    delimLen = LenB(delimBytes)
+    closeLen = LenB(closeBytes)
 
     Dim pos, nextPos, headerEnd, contentStart, contentLen, headerText
-    pos = InStr(1, bodyIso, delim, vbBinaryCompare)
+    pos = InStrB(1, bodyBytes, delimBytes, vbBinaryCompare)
     If pos = 0 Then
         result("error") = "multipart boundary not found"
         On Error GoTo 0
@@ -62,24 +77,24 @@ Function JaParseMultipart(bodyBytes, boundary)
     End If
 
     Do
-        pos = pos + Len(delim)
+        pos = pos + delimLen
         ' skip CRLF after boundary
-        If Mid(bodyIso, pos, 2) = vbCrLf Then pos = pos + 2
+        If JaBytesEqual(MidB(bodyBytes, pos, 2), crlfBytes) Then pos = pos + 2
 
-        If Mid(bodyIso, pos - Len(delim), Len(closeDelim)) = closeDelim Then Exit Do
+        If JaBytesEqual(MidB(bodyBytes, pos - delimLen, closeLen), closeBytes) Then Exit Do
 
-        nextPos = InStr(pos, bodyIso, delim, vbBinaryCompare)
+        nextPos = InStrB(pos, bodyBytes, delimBytes, vbBinaryCompare)
         If nextPos = 0 Then Exit Do
 
-        headerEnd = InStr(pos, bodyIso, vbCrLf & vbCrLf, vbBinaryCompare)
+        headerEnd = InStrB(pos, bodyBytes, crlfCrlfBytes, vbBinaryCompare)
         If headerEnd > 0 Then
             ' The header terminator must belong to THIS part, not a
             ' later one: a part without one yields no content.
             If headerEnd < nextPos Then
-                headerText = Mid(bodyIso, pos, headerEnd - pos)
+                headerText = JaStreamSliceHeaderText(bodyStream, pos - 1, headerEnd - pos)
                 ' Content starts right after the header's CRLF CRLF and
                 ' ends before the CRLF preceding the next boundary (the
-                ' two characters just before nextPos). An empty part has
+                ' two bytes just before nextPos). An empty part has
                 ' length 0; a content trailing CRLF of its own survives,
                 ' because exactly one CRLF is the separator.
                 contentStart = headerEnd + 4
@@ -114,7 +129,7 @@ Function JaParseMultipart(bodyBytes, boundary)
 
         pos = nextPos
         ' stop if closing delimiter
-        If Mid(bodyIso, pos, Len(closeDelim)) = closeDelim Then Exit Do
+        If JaBytesEqual(MidB(bodyBytes, pos, closeLen), closeBytes) Then Exit Do
     Loop
 
     On Error GoTo 0
@@ -202,28 +217,68 @@ Function JaBasename(path)
     End If
 End Function
 
-' The request body as a string form used ONLY to find positions
-' (boundaries, header ends) in JaParseMultipart: the read goes through
-' charset windows-1252, a single-byte charset, so one character is one
-' byte and a character position is a byte offset into the binary body.
-' Content is never taken from this form — a byte whose character is
-' not reversible (windows-1252 leaves 0x81/8D/8F/90/9D undefined, and
-' how a decoder surfaces those is implementation-defined) would be
-' lost here. That is exactly why file and text content are sliced
-' from the binary stream by position instead (below).
-Function JaBytesToIso8859(bytes)
+' A text string as a byte array, for InStrB needles: written through a
+' windows-1252 text stream (single-byte charset, so one character is
+' one byte) and read back binary. Only the short needles built here
+' (delimiter, closing sequence, CRLF) pass through this conversion --
+' never the request body.
+Function JaTextToBytes(text)
     Dim stm
     Set stm = Server.CreateObject("ADODB.Stream")
     stm.Mode = 3
-    stm.Type = 1 ' binary
-    stm.Open
-    stm.Write bytes
-    stm.Position = 0
     stm.Type = 2 ' text
+    stm.Open
     stm.Charset = "windows-1252"
-    JaBytesToIso8859 = stm.ReadText
+    stm.WriteText CStr(text), 0
+    stm.Position = 0
+    stm.Type = 1 ' binary
+    JaTextToBytes = stm.Read
     stm.Close
     Set stm = Nothing
+End Function
+
+' Whether two byte strings are byte-identical (vbBinaryCompare via
+' StrComp; both sides are the same byte length at every call site).
+Function JaBytesEqual(leftBytes, rightBytes)
+    JaBytesEqual = False
+    On Error Resume Next
+    If LenB(leftBytes) <> LenB(rightBytes) Then
+        On Error GoTo 0
+        Exit Function
+    End If
+    JaBytesEqual = (StrComp(leftBytes, rightBytes, vbBinaryCompare) = 0)
+    If Err.Number <> 0 Then
+        Err.Clear
+        JaBytesEqual = False
+    End If
+    On Error GoTo 0
+End Function
+
+' The header bytes of one part ([byteOffset, byteOffset+byteLength) of
+' the body stream) as text through windows-1252: headers are ASCII, and
+' only this small block is ever converted -- the rest of the body is
+' searched and sliced in bytes.
+Function JaStreamSliceHeaderText(bodyStream, byteOffset, byteLength)
+    Dim slice
+    JaStreamSliceHeaderText = ""
+    On Error Resume Next
+    Set slice = Server.CreateObject("ADODB.Stream")
+    slice.Mode = 3
+    slice.Type = 1 ' binary
+    slice.Open
+    bodyStream.Position = CLng(byteOffset)
+    bodyStream.CopyTo slice, CLng(byteLength)
+    slice.Position = 0
+    slice.Type = 2 ' text
+    slice.Charset = "windows-1252"
+    JaStreamSliceHeaderText = slice.ReadText
+    If Err.Number <> 0 Then
+        Err.Clear
+        JaStreamSliceHeaderText = ""
+    End If
+    slice.Close
+    Set slice = Nothing
+    On Error GoTo 0
 End Function
 
 ' The byteLength bytes of bodyStream starting at the 0-based byteOffset,
@@ -253,7 +308,7 @@ End Function
 ' The text-field bytes of bodyStream [byteOffset, byteOffset+byteLength)
 ' decoded as UTF-8: multipart text fields are UTF-8 by convention, and
 ' their values are used (folder/type lookups), so they are decoded from
-' the binary bytes directly, never through the parser's string form.
+' the binary bytes directly, never through the header conversion.
 Function JaStreamSliceText(bodyStream, byteOffset, byteLength)
     Dim slice
     JaStreamSliceText = ""
