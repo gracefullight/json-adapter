@@ -150,7 +150,9 @@ function Wait-ForLocalDbInstance {
     for ($i = 1; $i -le $Attempts; $i++) {
         $res = Invoke-SqlLocalDb -Exe $Exe -Arguments @('info', $Name) -AllowFailure
         if ($res.ExitCode -eq 0) {
-            if ($res.Output -match 'Status:\s+Running') { return $true }
+            # The info block labels the state "State:" (observed on the
+            # runner: "State:              Stopped" right after a start).
+            if ($res.Output -match '(?m)^State:\s+Running') { return $true }
         }
     }
     return $false
@@ -240,7 +242,7 @@ try {
         }
     }
     Write-Host "LocalDB instance $InstanceName info:`n$($infoRes.Output)"
-    if ($infoRes.Output -notmatch 'Status:\s+Running') {
+    if ($infoRes.Output -notmatch '(?m)^State:\s+Running') {
         $startRes = Invoke-SqlLocalDb -Exe $sqlLocalDbExe -Arguments @('start', $InstanceName) -AllowFailure
         if ($startRes.ExitCode -ne 0) {
             # The recipe some images need before a first start: share the
@@ -263,6 +265,32 @@ try {
         throw "LocalDB instance $InstanceName did not reach Running after polling SqlLocalDB.exe info. Last info (exit $($lastInfo.ExitCode)):`n$($lastInfo.Output)"
     }
     Write-Host "LocalDB instance $InstanceName running"
+
+    # --- Connection probe: the instance must actually answer ---
+    # A bounded retry of real SQLOLEDB connections (each with its own
+    # timeout), never a waiting command. This is also the moment the
+    # ja_conf_main database is auto-created, so a later suite failure
+    # cannot be mistaken for a missing database.
+    $probeConnStr = "Provider=SQLOLEDB;Data Source=(localdb)\$InstanceName;Initial Catalog=ja_conf_main;Integrated Security=SSPI;Connect Timeout=10;"
+    $probeOk = $false
+    foreach ($attempt in 1..15) {
+        try {
+            $probeConn = New-Object System.Data.OleDb.OleDbConnection($probeConnStr)
+            $probeConn.Open()
+            $probeCmd = $probeConn.CreateCommand()
+            $probeCmd.CommandText = 'SELECT @@VERSION'
+            $versionText = [string]$probeCmd.ExecuteScalar()
+            $probeConn.Close()
+            Write-Host "LocalDB connection probe ok (attempt $attempt): $($versionText.Split([Environment]::NewLine)[0])"
+            $probeOk = $true
+            break
+        } catch {
+            Write-Host "LocalDB connection probe attempt $attempt failed: $($_.Exception.Message)"
+        }
+    }
+    if (-not $probeOk) {
+        throw "LocalDB instance $InstanceName reports Running but SQLOLEDB cannot connect after bounded retries."
+    }
 
     # --- The suite (SQLite script in -SqlServer mode) ---
     $runnerScript = Join-Path $PSScriptRoot 'run-asp-conformance.ps1'
