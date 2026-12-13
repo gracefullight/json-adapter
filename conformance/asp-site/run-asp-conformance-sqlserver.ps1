@@ -58,10 +58,11 @@ param(
 
 $ErrorActionPreference = 'Stop'
 # SqlLocalDB.exe writes its diagnostics to stderr and exits non-zero on
-# failure; redirecting 2>&1 under Stop + $PSNativeCommandUseErrorActionPreference
-# turned every such exit into a terminating error whose message was lost,
-# so the create/start outputs never reached the log. Capture natively.
-$PSNativeCommandUseErrorActionPreference = $false
+# failure. Every SqlLocalDB.exe call below goes through Invoke-SqlLocalDb,
+# which runs it via Start-Process with stdout/stderr redirected to files:
+# PowerShell's own native-command error handling (Error records for stderr
+# lines under Stop, even piped through Out-String) otherwise aborts the
+# flow at the first non-zero probe and swallows the create/start output.
 
 function Get-RepoRoot {
     # conformance/asp-site/run-asp-conformance-sqlserver.ps1 -> repo root.
@@ -106,12 +107,38 @@ function Find-SqlLocalDbExe {
 }
 
 function Invoke-SqlLocalDb {
-    param([string]$Exe, [string[]]$Arguments)
-    $out = & $Exe @Arguments 2>&1
-    if ($LASTEXITCODE -ne 0) {
-        throw "SqlLocalDB.exe $($Arguments -join ' ') failed (exit $LASTEXITCODE): $out"
+    param(
+        [string]$Exe,
+        [string[]]$Arguments,
+        [switch]$AllowFailure
+    )
+    # One SqlLocalDB.exe run with its output captured to files (see the
+    # header note). Returns @{ ExitCode; Output } with stdout+stderr
+    # combined; throws on a non-zero exit unless -AllowFailure.
+    $tmpDir = $script:SqlLocalDbOutDir
+    if (-not $tmpDir) {
+        $tmpDir = Join-Path $env:TEMP ('ja-sqllocaldb-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+        New-Item -ItemType Directory -Force $tmpDir | Out-Null
+        $script:SqlLocalDbOutDir = $tmpDir
     }
-    return ($out | Out-String)
+    $outFile = Join-Path $tmpDir 'out.txt'
+    $errFile = Join-Path $tmpDir 'err.txt'
+    $quoted = @()
+    foreach ($arg in $Arguments) {
+        if ($arg -match '[\s"]') { $quoted += '"' + ($arg -replace '"', '\"') + '"' }
+        else { $quoted += $arg }
+    }
+    $proc = Start-Process -FilePath $Exe -ArgumentList ($quoted -join ' ') `
+        -RedirectStandardOutput $outFile -RedirectStandardError $errFile `
+        -NoNewWindow -PassThru -Wait
+    $output = ''
+    if (Test-Path $outFile) { $output += (Get-Content $outFile -Raw) }
+    if (Test-Path $errFile) { $output += (Get-Content $errFile -Raw) }
+    $result = @{ ExitCode = $proc.ExitCode; Output = $output.Trim() }
+    if ($result.ExitCode -ne 0 -and -not $AllowFailure) {
+        throw "SqlLocalDB.exe $($Arguments -join ' ') failed (exit $($result.ExitCode)): $output"
+    }
+    return $result
 }
 
 function Wait-ForLocalDbInstance {
@@ -119,9 +146,9 @@ function Wait-ForLocalDbInstance {
     # Bounded poll of real SqlLocalDB.exe info calls (each call has the
     # process's own bounded runtime); never a waiting command.
     for ($i = 1; $i -le $Attempts; $i++) {
-        $out = & $Exe info $Name 2>&1 | Out-String
-        if ($LASTEXITCODE -eq 0) {
-            if ($out -match 'Status:\s+Running') { return $true }
+        $res = Invoke-SqlLocalDb -Exe $Exe -Arguments @('info', $Name) -AllowFailure
+        if ($res.ExitCode -eq 0) {
+            if ($res.Output -match 'Status:\s+Running') { return $true }
         }
     }
     return $false
@@ -180,36 +207,30 @@ try {
     # (SqlLocalDB.exe create <name> 15.0, then an explicit start); a bare
     # create defaults the instance version, which can resolve to an
     # engine the image lacks, so pin the major version the runner ships.
-    # -ErrorAction/wrapping: SqlLocalDB.exe's non-zero info exit writes a
-    # NativeCommandError record under Stop when redirected; run the probes
-    # with SilentlyContinue so the output + exit code drive the logic.
-    $infoOut = & $sqlLocalDbExe info $InstanceName 2>&1 | Out-String
-    $infoCode = $LASTEXITCODE
-    if ($infoCode -ne 0) {
-        $createOut = Invoke-SqlLocalDb -Exe $sqlLocalDbExe -Arguments @('create', $InstanceName, '15.0')
+    $infoRes = Invoke-SqlLocalDb -Exe $sqlLocalDbExe -Arguments @('info', $InstanceName) -AllowFailure
+    if ($infoRes.ExitCode -ne 0) {
+        $createRes = Invoke-SqlLocalDb -Exe $sqlLocalDbExe -Arguments @('create', $InstanceName, '15.0')
         $instanceCreated = $true
-        Write-Host "created LocalDB instance $InstanceName`: $createOut"
+        Write-Host "created LocalDB instance $InstanceName`: $($createRes.Output)"
     }
-    $infoOut = & $sqlLocalDbExe info $InstanceName 2>&1 | Out-String
-    if ($LASTEXITCODE -ne 0) { throw "SqlLocalDB instance $InstanceName is not usable: $infoOut" }
-    Write-Host "LocalDB instance $InstanceName info:`n$($infoOut | Out-String)"
-    if ($infoOut -notmatch 'Status:\s+Running') {
-        $startOut = & $sqlLocalDbExe start $InstanceName 2>&1 | Out-String
-        $startCode = $LASTEXITCODE
-        if ($startCode -ne 0) {
+    $infoRes = Invoke-SqlLocalDb -Exe $sqlLocalDbExe -Arguments @('info', $InstanceName) -AllowFailure
+    if ($infoRes.ExitCode -ne 0) { throw "SqlLocalDB instance $InstanceName is not usable: $($infoRes.Output)" }
+    Write-Host "LocalDB instance $InstanceName info:`n$($infoRes.Output)"
+    if ($infoRes.Output -notmatch 'Status:\s+Running') {
+        $startRes = Invoke-SqlLocalDb -Exe $sqlLocalDbExe -Arguments @('start', $InstanceName) -AllowFailure
+        if ($startRes.ExitCode -ne 0) {
             # The recipe some images need before a first start: share the
             # instance (SQLOLEDB then connects through the named pipe and
             # auto-starts it), then start explicitly. Bounded real calls
             # only; a still-failing start keeps the full output in the log.
-            Write-Host "start failed ($startCode): $startOut; retrying with an explicit share"
-            $shareOut = & $sqlLocalDbExe share $InstanceName '(localdb)\' $InstanceName 2>&1 | Out-String
-            $shareCode = $LASTEXITCODE
-            Write-Host "share output (exit $shareCode): $shareOut"
-            $startOut2 = & $sqlLocalDbExe start $InstanceName 2>&1 | Out-String
-            if ($LASTEXITCODE -ne 0) {
-                throw "LocalDB instance $InstanceName could not be started. First start: $startOut | share: $shareOut | second start: $startOut2"
+            Write-Host "start failed ($($startRes.ExitCode)): $($startRes.Output); retrying with an explicit share"
+            $shareRes = Invoke-SqlLocalDb -Exe $sqlLocalDbExe -Arguments @('share', $InstanceName, '(localdb)\', $InstanceName) -AllowFailure
+            Write-Host "share output (exit $($shareRes.ExitCode)): $($shareRes.Output)"
+            $startRes2 = Invoke-SqlLocalDb -Exe $sqlLocalDbExe -Arguments @('start', $InstanceName) -AllowFailure
+            if ($startRes2.ExitCode -ne 0) {
+                throw "LocalDB instance $InstanceName could not be started. First start: $($startRes.Output) | share: $($shareRes.Output) | second start: $($startRes2.Output)"
             }
-            Write-Host "started LocalDB instance $InstanceName after share: $startOut2"
+            Write-Host "started LocalDB instance $InstanceName after share: $($startRes2.Output)"
         }
         $instanceStarted = $true
     }
@@ -248,13 +269,13 @@ try {
     # exactly like the SQLite run's fresh database files).
     try {
         if ($instanceStarted) {
-            & $sqlLocalDbExe stop $InstanceName 2>$null | Out-Null
+            Invoke-SqlLocalDb -Exe $sqlLocalDbExe -Arguments @('stop', $InstanceName) -AllowFailure | Out-Null
             Write-Host "stopped LocalDB instance $InstanceName"
         }
         if ($instanceCreated) {
             # A shared instance must be unshared before it can be deleted.
-            & $sqlLocalDbExe unshare $InstanceName 2>$null | Out-Null
-            & $sqlLocalDbExe delete $InstanceName 2>$null | Out-Null
+            Invoke-SqlLocalDb -Exe $sqlLocalDbExe -Arguments @('unshare', $InstanceName) -AllowFailure | Out-Null
+            Invoke-SqlLocalDb -Exe $sqlLocalDbExe -Arguments @('delete', $InstanceName) -AllowFailure | Out-Null
             Write-Host "deleted LocalDB instance $InstanceName"
         }
     } catch { }
