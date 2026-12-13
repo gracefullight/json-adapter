@@ -342,7 +342,33 @@ ever be deployed on a real site.
 With SQL Server LocalDB instead, keep the generator's `offset_fetch`
 dialect, point the connection strings at the LocalDB database, and have
 the reset page execute `conformance/test/conformance-schema-sqlserver.sql`
-— that is the separate SQL Server CI run, not this script's SQLite path.
+— that is the separate SQL Server CI run (`asp-sqlserver-conformance`
+job, below), not this script's SQLite path. `run-asp-conformance.ps1`
+carries that mode as `-SqlServer` (LocalDB instance name via
+`-LocalDbInstance`), and `run-asp-conformance-sqlserver.ps1` is its entry
+point: it creates/starts the LocalDB instance, runs the same script in
+`-SqlServer` mode, then drives one inline `jaSlowProbe` query (declared
+only in the deployed config, never in the shared manifest) whose slow
+recursive-CTE statement must be stopped by its 1-second `timeout` and
+answer `504 timeout` (contract B.3.1) — the real time-limit check the
+SQLite driver cannot exercise (see below). On a developer machine it
+needs SQL Server LocalDB (Express) installed; in CI the windows-2022
+image provides it through the Visual Studio 2022 LocalDB Runtime
+component, so the job downloads and installs nothing.
+
+### Running the SQL Server suite in CI
+
+The `asp-sqlserver-conformance` job in `.github/workflows/ci.yml` runs
+the same 147 cases against IIS Express + SQL Server LocalDB through
+SQLOLEDB (`conformance/asp-site/run-asp-conformance-sqlserver.ps1`,
+which delegates the scratch-site build to `run-asp-conformance.ps1
+-SqlServer`): the generated config keeps the `offset_fetch` paging
+dialect, both connections point at `(localdb)\ja-conf` databases
+`ja_conf_main` / `ja_conf_other` (auto-created on first connect), and the
+reset page executes `conformance/test/conformance-schema-sqlserver.sql`
+on both. The job then asserts the real time limit above. Nothing is
+downloaded: the runner image provides LocalDB, SQLOLEDB, IIS Express
+and Node.js.
 
 The first run of the old manual procedure (2025 / 2026-12-12) found and
 fixed the adapter bugs recorded in `CHANGELOG.md` under "3.2.0"; the
@@ -373,9 +399,12 @@ the extra row and always Closes it, and `JaMaxRowsValue` in the
 configuration check). The request-id and time-limit cases (131–137) run the same way; a real
 time limit cannot be exercised through the ch-werner SQLite ODBC driver
 (it accepts `CommandTimeout` but does not enforce it — verified by hand
-with a 13-second recursive-CTE statement under a 1-second limit), so the
-timeout path stays pinned by each adapter's own tests and
-`scripts/check-asp.py` (the SQL Server run exercises a real limit).
+with a 13-second recursive-CTE statement under a 1-second limit), so on
+this SQLite run the timeout path stays pinned by each adapter's own
+tests and `scripts/check-asp.py`. The SQL Server run
+(`asp-sqlserver-conformance`, above) exercises a real limit: its
+`jaSlowProbe` check asserts a statement stopped by `CommandTimeout`
+answers `504 timeout`.
 
 ## Adding a case
 

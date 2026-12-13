@@ -247,3 +247,43 @@ jobs:
             ${{ runner.temp }}/ja-asp-conformance/ja.log
             ${{ runner.temp }}/ja-asp-conformance/applicationhost.config
           if-no-files-found: warn
+
+  # Classic ASP conformance on IIS Express + SQL Server LocalDB — the SQL
+  # Server counterpart of asp-conformance above (same 147 cases through
+  # SQLOLEDB, the offset_fetch paging dialect and the SQL Server schema
+  # variant), plus one real-time-limit check: a statement stopped by its
+  # configured limit answers 504 timeout (contract B.3.1), which the
+  # SQLite ODBC driver cannot exercise (it accepts CommandTimeout but
+  # does not enforce it).
+  #
+  # No download and no install step: the windows-2022 image's Visual
+  # Studio 2022 provides the LocalDB Runtime component
+  # (Microsoft.VisualStudio.Component.SQL.LocalDB.Runtime 17.14.36510.44,
+  # SqlLocalDB.exe) together with IIS Express, Node.js and SQLOLEDB;
+  # run-asp-conformance-sqlserver.ps1 creates/starts a LocalDB instance
+  # (ja-conf) and stops/deletes it afterwards. Any of the 147 cases (or
+  # the timeout probe) failing fails this job.
+  asp-sqlserver-conformance:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Run the Classic ASP conformance suite on IIS Express + SQL Server LocalDB
+        shell: powershell
+        run: |
+          $work = Join-Path $env:RUNNER_TEMP 'ja-asp-conformance-sqlserver'
+          & powershell.exe -ExecutionPolicy Bypass -File conformance/asp-site/run-asp-conformance-sqlserver.ps1 -WorkDir $work
+          $code = $LASTEXITCODE
+          $summary = Join-Path $work 'logs\run-http.log'
+          if (Test-Path $summary) { Get-Content $summary }
+          Write-Output "ASP SQL Server conformance exit code: $code"
+          if ($code -ne 0) { exit $code }
+      - name: Upload IIS Express and adapter logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: asp-sqlserver-conformance-logs
+          path: |
+            ${{ runner.temp }}/ja-asp-conformance-sqlserver/logs/
+            ${{ runner.temp }}/ja-asp-conformance-sqlserver/ja.log
+            ${{ runner.temp }}/ja-asp-conformance-sqlserver/applicationhost.config
+          if-no-files-found: warn

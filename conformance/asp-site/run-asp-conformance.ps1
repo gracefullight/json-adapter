@@ -1,19 +1,22 @@
 <#
 .SYNOPSIS
   Runs the shared conformance suite (conformance/run-http.mjs) against the
-  Classic ASP adapter on IIS Express + SQLite through ODBC.
+  Classic ASP adapter on IIS Express, on SQLite through ODBC by default or
+  on SQL Server LocalDB with -SqlServer.
 
 .DESCRIPTION
   Builds a scratch site under -WorkDir (default %TEMP%\ja-asp-conformance):
   copies src/adapters/asp, generates config.asp with
   conformance/generate-asp-config.mjs (manifest-duplicate mode, paging
-  dialect "limit" for SQLite), copies the manifest beside it, places the
-  reset and seed-uploads templates (conformance/asp-site) with this run's
-  paths substituted, registers the SQLite ODBC driver and the ja_main /
-  ja_other user DSNs, creates empty ja_main.db / ja_other.db files, starts
-  IIS Express bound to 127.0.0.1 only, polls the endpoint with real
-  requests, runs the suite, stops IIS Express, and exits with the
-  runner's exit code.
+  dialect "limit" for SQLite and the generator's offset_fetch for SQL
+  Server), copies the manifest beside it, places the reset and
+  seed-uploads templates (conformance/asp-site) with this run's paths
+  substituted, registers the SQLite ODBC driver and the ja_main /
+  ja_other user DSNs (SQLite mode) or points both connections at SQL
+  Server LocalDB (see -SqlServer below), creates empty ja_main.db /
+  ja_other.db files (SQLite mode), starts IIS Express bound to
+  127.0.0.1 only, polls the endpoint with real requests, runs the suite,
+  stops IIS Express, and exits with the runner's exit code.
 
   Prerequisites on a developer machine (nothing is installed by this
   script): Node.js on PATH, IIS Express (iisexpress.exe, 64-bit folder
@@ -50,6 +53,24 @@
   $script:SqliteOdbcDownloads below). Pass the paths to already
   downloaded installers to skip the download.
 
+.PARAMETER SqlServer
+  Run against SQL Server LocalDB instead of SQLite: the generated config
+  keeps the offset_fetch paging dialect, both connections use SQLOLEDB
+  against (localdb)\<LocalDbInstance> with databases ja_conf_main /
+  ja_conf_other (created by SQL Server on first connect; the reset page
+  runs conformance/test/conformance-schema-sqlserver.sql), and the SQLite
+  driver/DSN steps are skipped entirely. The LocalDB instance itself is
+  created/started/stopped by run-asp-conformance-sqlserver.ps1, the
+  entry point CI uses; this switch exists so that script reuses the
+  site build below instead of duplicating it. The deployed config also
+  declares one inline probe query (jaSlowProbe, timeout: 1) for that
+  script's real-time-limit check; the shared manifest never carries it,
+  so the SQLite run and the other adapters never see it.
+
+.PARAMETER LocalDbInstance
+  LocalDB instance name for -SqlServer (default ja-conf, the same default
+  as run-asp-conformance-sqlserver.ps1).
+
 .PARAMETER KeepSite
   Leave the built scratch site in place after the run (for debugging).
   By default the site folder is removed; the database files, logs and
@@ -64,6 +85,8 @@ param(
     [int]$Port = 18080,
     [string]$IisExpressExe,
     [string]$SqliteOdbcExe,
+    [switch]$SqlServer,
+    [string]$LocalDbInstance = 'ja-conf',
     [switch]$KeepSite
 )
 
@@ -235,7 +258,17 @@ $logDir = Join-Path $workFull 'logs'
 $driverDir = Join-Path $workFull 'sqliteodbc'
 $dbMain = Join-Path $workFull 'site\ja_main.db'
 $dbOther = Join-Path $workFull 'site\ja_other.db'
+# -SqlServer mode (see the param help): same scratch-site build, but the
+# databases are LocalDB databases auto-created on first connect and the
+# reset page runs the SQL Server schema variant.
 $schemaPath = Join-Path $repoRoot 'conformance\test\conformance-schema.sql'
+$connMain = 'Provider=MSDASQL;DSN=ja_main;'
+$connOther = 'Provider=MSDASQL;DSN=ja_other;'
+if ($SqlServer) {
+    $schemaPath = Join-Path $repoRoot 'conformance\test\conformance-schema-sqlserver.sql'
+    $connMain = "Provider=SQLOLEDB;Data Source=(localdb)\$LocalDbInstance;Initial Catalog=ja_conf_main;Integrated Security=SSPI;"
+    $connOther = "Provider=SQLOLEDB;Data Source=(localdb)\$LocalDbInstance;Initial Catalog=ja_conf_other;Integrated Security=SSPI;"
+}
 $iisLog = Join-Path $logDir 'iisexpress.log'
 $iisErrLog = Join-Path $logDir 'iisexpress.err.log'
 $adapterLog = Join-Path $workFull 'ja.log'
@@ -249,12 +282,20 @@ try {
 
     $iisExe = Find-IisExpressExe -Explicit $IisExpressExe
     Write-Host "iisexpress: $iisExe"
-    $sevenZip = Find-SevenZip
-    Write-Host "7z: $sevenZip"
+    if ($SqlServer) {
+        Write-Host "database: SQL Server LocalDB ($LocalDbInstance), SQLOLEDB, schema $schemaPath"
+    } else {
+        $sevenZip = Find-SevenZip
+        Write-Host "7z: $sevenZip"
+    }
 
     # --- SQLite ODBC driver: download (pinned + verified), extract, register ---
+    # Skipped wholesale in -SqlServer mode: SQLOLEDB needs no driver
+    # download, extraction or DSN registration.
+    New-Item -ItemType Directory -Force $logDir | Out-Null
+    if (-not $SqlServer) {
     $downloadDir = Join-Path $workFull 'downloads'
-    New-Item -ItemType Directory -Force $downloadDir, $driverDir, $logDir | Out-Null
+    New-Item -ItemType Directory -Force $downloadDir, $driverDir | Out-Null
 
     $w64 = $script:SqliteOdbcDownloads | Where-Object { $_.Bitness -eq '64' } | Select-Object -First 1
     $w32 = $script:SqliteOdbcDownloads | Where-Object { $_.Bitness -eq '32' } | Select-Object -First 1
@@ -325,6 +366,7 @@ try {
         Set-UserDsn -DsnName 'ja_main' -DriverDll $dll32 -DatabasePath $dbMain -RegistryRoot 'HKCU:\Software\WOW6432Node\ODBC\ODBC.INI'
         Set-UserDsn -DsnName 'ja_other' -DriverDll $dll32 -DatabasePath $dbOther -RegistryRoot 'HKCU:\Software\WOW6432Node\ODBC\ODBC.INI'
     }
+    } # if (-not $SqlServer): the SQLite driver/DSN block above
 
     # --- Scratch site ---
     $siteParent = Split-Path -Parent $siteRoot
@@ -336,28 +378,49 @@ try {
     $staleConfig = Join-Path $siteRoot 'config.asp'
     if (Test-Path $staleConfig) { Remove-Item $staleConfig -Force }
 
-    foreach ($db in @($dbMain, $dbOther)) {
-        if (Test-Path $db) { Remove-Item $db -Force }
-        New-Item -ItemType File -Path $db -Force | Out-Null
+    if (-not $SqlServer) {
+        # SQLite databases are empty files the reset page seeds per case.
+        # SQL Server mode needs none: SQLOLEDB auto-creates ja_conf_main /
+        # ja_conf_other on the LocalDB instance at first connect.
+        foreach ($db in @($dbMain, $dbOther)) {
+            if (Test-Path $db) { Remove-Item $db -Force }
+            New-Item -ItemType File -Path $db -Force | Out-Null
+        }
     }
     foreach ($log in @($adapterLog, $iisLog, $iisErrLog, $runnerLog)) {
         if (Test-Path $log) { Remove-Item $log -Force }
     }
 
-    $connMain = 'Provider=MSDASQL;DSN=ja_main;'
-    $connOther = 'Provider=MSDASQL;DSN=ja_other;'
-
     # Generated config (manifest-duplicate so case 140 runs on IIS too),
-    # then the two deployed-copy adjustments the manual procedure made:
-    # paging dialect limit for SQLite, and the run's log/storage/roots.
+    # then the deployed-copy adjustments the manual procedure made: paging
+    # dialect limit for SQLite (SQL Server keeps the generator's
+    # offset_fetch), the run's log/storage/roots, and — SQL Server mode
+    # only — the inline jaSlowProbe query below.
     $generator = Join-Path $repoRoot 'conformance\generate-asp-config.mjs'
     $configPath = Join-Path $siteRoot 'config.asp'
     & node $generator $connMain $connOther 'queries.manifest.json' 'manifest-duplicate' |
         Set-Content -Path $configPath -Encoding utf8
     if ($LASTEXITCODE -ne 0) { throw 'generate-asp-config.mjs failed' }
     $configText = Get-Content $configPath -Raw
-    $configText = $configText -replace 'paging\.Add "dialect", "offset_fetch"', 'paging.Add "dialect", "limit"'
+    if (-not $SqlServer) {
+        $configText = $configText -replace 'paging\.Add "dialect", "offset_fetch"', 'paging.Add "dialect", "limit"'
+    }
     $configText = $configText -replace 'cfg\.Add "log", ""', ('cfg.Add "log", ' + (ConvertTo-AspString $adapterLog))
+    if ($SqlServer) {
+        # The real-time-limit probe (contract B.3.1): a recursive CTE that
+        # runs far longer than its 1-second limit, declared inline in this
+        # deployed config only — never in the shared manifest, so the
+        # SQLite run and the other adapters never see it. The SQL Server
+        # wrapper (run-asp-conformance-sqlserver.ps1) drives it after the
+        # suite and asserts the 504 timeout problem. The probe query name
+        # cannot collide with a manifest name (the duplicate rule would
+        # answer 500), and the wrapper asserts 504 specifically, so a
+        # probe that silently failed to load cannot pass as a timeout.
+        $probeDef = '    queries.Add "jaSlowProbe", JaQueryTimeout(JaQueryDef("read", "main", "WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < 100000) SELECT n FROM c", Array(), Empty), 1)'
+        $anchor = '    cfg.Add "queries", queries'
+        if (-not $configText.Contains($anchor)) { throw "generated config has no queries anchor to extend with jaSlowProbe" }
+        $configText = $configText.Replace($anchor, $probeDef + "`r`n" + $anchor)
+    }
     foreach ($folderName in @('images', 'doc')) {
         # The generator emits the dir with single backslashes in the file
         # (its JS string escaping is already resolved in the output).
