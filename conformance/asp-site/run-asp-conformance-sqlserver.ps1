@@ -307,10 +307,10 @@ function Invoke-ExpressInstall {
                     $pollConn = New-Object System.Data.OleDb.OleDbConnection("Provider=SQLOLEDB;Data Source=(localdb)\$InstanceName;Initial Catalog=master;Integrated Security=SSPI;Connect Timeout=5;")
                     $pollConn.Open()
                     $pollConn.Close()
-                    Write-Host "media poll $poll: LocalDB answering"
+                    Write-Host "media poll ${poll}: LocalDB answering"
                     break
                 } catch {
-                    if ($poll % 10 -eq 0) { Write-Host "media poll $poll: still downloading (setup.exe absent)" }
+                    if ($poll % 10 -eq 0) { Write-Host "media poll ${poll}: still downloading (setup.exe absent)" }
                 }
             }
             Write-Host "media poll done: setup at $mediaSetup exists=$(Test-Path $mediaSetup)"
