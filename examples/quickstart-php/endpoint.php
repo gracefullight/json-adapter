@@ -24,57 +24,49 @@ $adapterDir = __DIR__ . '/../../src/adapters/php';
 
 require_once $adapterDir . '/src/http.php';
 require_once $adapterDir . '/src/database.php';
-require_once $adapterDir . '/src/query_v3.php';
+require_once $adapterDir . '/src/query.php';
 
 $config = require __DIR__ . '/config.php';
 
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 $headers = ja_request_headers();
-$version = ja_protocol_version($headers);
 
 try {
-    if ($version === 'v3') {
-        if ($method === 'GET') {
-            parse_str($_SERVER['QUERY_STRING'] ?? '', $query);
-            $result = ja_handle_query_v3(
-                $config,
-                $method,
-                $query,
-                null,
-                null,
-                null,
-                ja_request_header_value($headers, 'X-Request-Id'),
-            );
-        } else {
-            $rawBody = file_get_contents('php://input');
-            $result = ja_handle_query_v3(
-                $config,
-                $method,
-                [],
-                $rawBody === false ? '' : $rawBody,
-                ja_request_header_value($headers, 'Content-Type'),
-                ja_request_header_value($headers, 'Idempotency-Key'),
-                ja_request_header_value($headers, 'X-Request-Id'),
-            );
-        }
+    ja_check_protocol_version($headers);
+    if ($method === 'GET') {
+        parse_str($_SERVER['QUERY_STRING'] ?? '', $query);
+        $result = ja_handle_query(
+            $config,
+            $method,
+            $query,
+            null,
+            null,
+            null,
+            ja_request_header_value($headers, 'X-Request-Id'),
+        );
     } else {
-        $result = ja_handle_query($config, $method, ja_request_payload($method));
+        $rawBody = file_get_contents('php://input');
+        $result = ja_handle_query(
+            $config,
+            $method,
+            [],
+            $rawBody === false ? '' : $rawBody,
+            ja_request_header_value($headers, 'Content-Type'),
+            ja_request_header_value($headers, 'Idempotency-Key'),
+            ja_request_header_value($headers, 'X-Request-Id'),
+        );
     }
-} catch (JaV3Problem $e) {
-    ja_log($config, 'v3 refused: ' . $e->errorCode, $e->getMessage());
+} catch (JaProblem $e) {
+    ja_log($config, 'refused: ' . $e->errorCode, $e->getMessage());
     ja_send_problem(
         $e->status,
-        ja_v3_error_body($config, $e->title, $e->status, $e->errorCode, $e->getMessage(), $e->step),
+        ja_error_body($config, $e->title, $e->status, $e->errorCode, $e->getMessage(), $e->step),
     );
-    return;
-} catch (JaError $e) {
-    ja_log($config, 'refused: ' . $e->clientMessage, $e->logDetail);
-    ja_send_json($e->status, ja_error_response($config, $e->clientMessage, $e->logDetail));
     return;
 } catch (Throwable $e) {
     $detail = get_class($e) . ': ' . $e->getMessage();
     ja_log($config, 'uncaught exception', $detail);
-    ja_send_json(500, ja_error_response($config, 'server error', $detail));
+    ja_send_problem(500, ja_error_body($config, 'Server error', 500, 'server_error', $detail));
     return;
 }
 

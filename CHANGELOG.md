@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Removed
+
+* The legacy v2 protocol in the PHP adapter: a request with
+  `X-JA-Version: 2` (or any other present value besides `3`) is now refused
+  with `400 bad_request`, and the v2 query and upload paths are deleted.
+
 * Fixed the demo site's editable examples: the highlighted preview and the textarea now share one box (the library's later-loaded base styles no longer shift the caret and selection off the coloured text, and no second border line shows), and every asset URL carries a content-hash `?v=` version so a deploy cannot pair new pages with hours-old cached CSS or JS.
 
 ### Removed
@@ -16,6 +22,19 @@
 > Pages that call get/post/put/delete, promise, file, fill, filter or format must move to query/mutate/upload before upgrading, or stay on 3.3.0; see docs/migration-2-to-3.md.
 
 ### Changed
+
+* The PHP adapter's configuration moved to the top level: the settings that
+  lived in the `v3` block (`queries`, `manifest`, `query_timeout`) now sit
+  at the top level of `config.php`, the per-host 2.x query definitions and
+  the `default_host` setting are gone, and `bin/check-config.php` reports a
+  leftover `v3` block or 2.x settings instead of reading them.
+
+Upgrade note for the PHP adapter: move the contents of the old `'v3'` block
+to the top level — `'v3' => ['queries' => [...], 'manifest' => ..., 'query_timeout' => ...]`
+becomes top-level `'queries'`, `'manifest'` and `'query_timeout'` keys, the
+per-host `'queries'` definitions are deleted, and `default_host` is removed
+(each query already names its `connection`). Deployed 2.x pages must move
+to the promise API before the server is upgraded, or stay on 3.3.0.
 
 * The demo site under `site/` now highlights its code with
   `@tanstack/highlight` (1.2.12, a devDependency used only by the site

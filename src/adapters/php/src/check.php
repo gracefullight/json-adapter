@@ -5,22 +5,22 @@ declare(strict_types=1);
 require_once __DIR__ . '/http.php';
 require_once __DIR__ . '/database.php';
 require_once __DIR__ . '/manifest.php';
-require_once __DIR__ . '/query_v3.php';
+require_once __DIR__ . '/query.php';
 
 /**
- * The v3 configuration check (docs/backend-contract.md, Part B "configuration
- * check"): validates every v3 query definition ahead of requests and returns
+ * The configuration check (docs/backend-contract.md, Part B "configuration
+ * check"): validates every query definition ahead of requests and returns
  * the complete list of problems — one plain sentence per problem, prefixed
  * with the query name — instead of reporting the first failure at request
- * time. The request path is unchanged: ja_v3_bind_params() and friends keep
+ * time. The request path is unchanged: ja_bind_params() and friends keep
  * refusing the same broken query with the same 500; this routine only
  * reports the same problems earlier (the PHP command-line check script).
  *
- * The declaration helpers below (ja_v3_declared_params and friends) are the
+ * The declaration helpers below (ja_declared_params and friends) are the
  * single reading of the params / server_params / array_params lists, shared
- * with ja_v3_bind_params() so the two cannot drift. The keyset reading
- * (ja_v3_keyset_problems) likewise mirrors ja_v3_keyset_columns() in
- * query_v3.php, the request path's own validation.
+ * with ja_bind_params() so the two cannot drift. The keyset reading
+ * (ja_keyset_problems) likewise mirrors ja_keyset_columns() in
+ * query.php, the request path's own validation.
  */
 
 /**
@@ -28,7 +28,7 @@ require_once __DIR__ . '/query_v3.php';
  *
  * @return list<string>
  */
-function ja_v3_declared_params(array $queryDef): array
+function ja_declared_params(array $queryDef): array
 {
     $declared = is_array($queryDef['params'] ?? null) ? $queryDef['params'] : [];
     return array_values(array_filter($declared, 'is_string'));
@@ -39,7 +39,7 @@ function ja_v3_declared_params(array $queryDef): array
  *
  * @return list<string>
  */
-function ja_v3_declared_server_params(array $queryDef): array
+function ja_declared_server_params(array $queryDef): array
 {
     $declared = is_array($queryDef['server_params'] ?? null) ? $queryDef['server_params'] : [];
     return array_values(array_filter($declared, 'is_string'));
@@ -50,7 +50,7 @@ function ja_v3_declared_server_params(array $queryDef): array
  *
  * @return list<string>
  */
-function ja_v3_declared_array_params(array $queryDef): array
+function ja_declared_array_params(array $queryDef): array
 {
     $declared = is_array($queryDef['array_params'] ?? null) ? $queryDef['array_params'] : [];
     return array_values(array_filter($declared, 'is_string'));
@@ -60,12 +60,11 @@ function ja_v3_declared_array_params(array $queryDef): array
  * The distinct :name placeholders of a statement, in first-use order. A
  * double colon is a cast (PostgreSQL `::text`), not a parameter: the
  * negative lookbehind keeps it out, exactly as the engines do
- * (QueryEngineV3 in .NET, V3Engine in JSP, JaV3SqlPlaceholders in Classic
- * ASP). PDO itself also treats `::` as a cast on the PostgreSQL driver.
+ * (the other adapters' engines). PDO itself also treats `::` as a cast on the PostgreSQL driver.
  *
  * @return list<string>
  */
-function ja_v3_sql_placeholders(string $sql): array
+function ja_sql_placeholders(string $sql): array
 {
     preg_match_all('/(?<!:):([A-Za-z_][A-Za-z0-9_]*)/', $sql, $matches);
     return array_values(array_unique($matches[1]));
@@ -81,7 +80,7 @@ function ja_v3_sql_placeholders(string $sql): array
  *
  * @return list<string> plain sentences, without the query-name prefix
  */
-function ja_v3_keyset_problems(array $queryDef, ?string $kind): array
+function ja_keyset_problems(array $queryDef, ?string $kind): array
 {
     if (!array_key_exists('keyset', $queryDef)) {
         return [];
@@ -101,7 +100,7 @@ function ja_v3_keyset_problems(array $queryDef, ?string $kind): array
             continue;
         }
         $column = $entry['column'] ?? null;
-        if (!is_string($column) || preg_match(JA_V3_COLUMN_PATTERN, $column) !== 1) {
+        if (!is_string($column) || preg_match(JA_COLUMN_PATTERN, $column) !== 1) {
             $problems[] = 'a keyset column is not a valid identifier.';
             continue;
         }
@@ -123,11 +122,11 @@ function ja_v3_keyset_problems(array $queryDef, ?string $kind): array
  * BETWEEN/IN splits `ja_f0a`/`ja_f0b`/`ja_f0_0`), the paging bindings
  * (`ja_limit`, `ja_offset`) and the array-expansion bindings (`ja_a1_0`,
  * …). Binding by that name would silently overwrite the generated value, so
- * the check reports it instead — the same names QueryEngineV3 refuses when
+ * the check reports it instead — the same names the engines refuse when
  * a filtered read carries one (a client key starting with `ja_f`) and the
  * paging bindings the engines add under those two exact names.
  */
-function ja_v3_param_name_reserved(string $name): bool
+function ja_param_name_reserved(string $name): bool
 {
     if ($name === 'ja_limit' || $name === 'ja_offset') {
         return true;
@@ -140,25 +139,53 @@ function ja_v3_param_name_reserved(string $name): bool
 }
 
 /**
- * The complete list of v3 configuration problems: one plain sentence each,
+ * The complete list of configuration problems: one plain sentence each,
  * prefixed with the query name (`<name>: <sentence>`); connection problems
  * name the connection instead (`connection <name>: …`); the paging dialect
  * problem carries no prefix. An empty list means the configuration is valid.
  *
  * @return list<string>
  */
-function ja_v3_check_config(array $config): array
+function ja_check_config(array $config): array
 {
     $problems = [];
+
+    // Leftover settings from the old configuration shape are reported, never
+    // read: a `v3` block, the removed default host, and per-host 2.x query
+    // definitions (recognised by a `write`/`custom` flag or `?` placeholders
+    // without a `kind`).
+    if (array_key_exists('v3', $config)) {
+        $problems[] = 'the v3 block is no longer read: move its contents to the top level.';
+    }
+    if (array_key_exists('default_host', $config)) {
+        $problems[] = '2.x settings are no longer supported: default_host.';
+    }
     $hosts = is_array($config['hosts'] ?? null) ? $config['hosts'] : [];
-    $queries = is_array($config['v3']['queries'] ?? null) ? $config['v3']['queries'] : [];
+    foreach ($hosts as $connectionName => $host) {
+        if (!is_array($host)) {
+            continue;
+        }
+        $hostQueries = is_array($host['queries'] ?? null) ? $host['queries'] : [];
+        foreach ($hostQueries as $legacyName => $legacyDef) {
+            $legacyName = (string) $legacyName;
+            if (!is_array($legacyDef)) {
+                $problems[] = "2.x settings are no longer supported: query $legacyName on connection $connectionName.";
+                continue;
+            }
+            if (array_key_exists('write', $legacyDef) || array_key_exists('custom', $legacyDef)
+                || (!array_key_exists('kind', $legacyDef) && is_string($legacyDef['sql'] ?? null) && str_contains($legacyDef['sql'], '?'))) {
+                $problems[] = "2.x settings are no longer supported: query $legacyName on connection $connectionName.";
+            }
+        }
+    }
+    $queries = is_array($config['queries'] ?? null) ? $config['queries'] : [];
 
     // The shared query manifest (contract B.3.2): a missing or unparsable
     // manifest is reported (inline queries are still checked and still
     // serve); manifest queries are checked with the same rules as inline
     // ones; a name declared in both places is reported once here and is
     // skipped below, so it is not double-reported as two definitions.
-    $manifest = ja_v3_manifest($config);
+    $manifest = ja_manifest($config);
     if ($manifest['problem'] !== null) {
         $problems[] = $manifest['problem'];
     }
@@ -177,7 +204,7 @@ function ja_v3_check_config(array $config): array
     $queries = $allQueries;
 
     // A configured idempotency table name must be a plain or
-    // schema-qualified identifier (the rule ja_v3_idempotency_table applies
+    // schema-qualified identifier (the rule ja_idempotency_table applies
     // at request time); an unset one is fine (keyed writes then refuse 400).
     foreach ($hosts as $connectionName => $host) {
         if (!is_array($host)) {
@@ -190,7 +217,7 @@ function ja_v3_check_config(array $config): array
     }
 
     // Upload tracking (contract B.9.1): the configured table name must be a
-    // plain or schema-qualified identifier (the rule ja_v3_upload_tracking
+    // plain or schema-qualified identifier (the rule ja_upload_tracking
     // applies at request time), its connection must exist, and ttl_hours
     // must be a positive number when set. Unset tracking is fine.
     $tracking = $config['uploads']['tracking'] ?? null;
@@ -214,25 +241,25 @@ function ja_v3_check_config(array $config): array
     // set. PHP enforces a limit only on pgsql, mysql (SELECTs) and sqlsrv;
     // on sqlite and every other driver the check says the limit is NOT
     // enforced, so a site never believes a limit holds where it does not.
-    $defaultTimeout = $config['v3']['query_timeout'] ?? null;
-    if ($defaultTimeout !== null && ja_v3_timeout_value($defaultTimeout) === null) {
-        $problems[] = 'the configured default query timeout (v3.query_timeout) must be a positive integer in whole seconds.';
+    $defaultTimeout = $config['query_timeout'] ?? null;
+    if ($defaultTimeout !== null && ja_timeout_value($defaultTimeout) === null) {
+        $problems[] = 'the configured default query timeout (query_timeout) must be a positive integer in whole seconds.';
     }
-    $defaultTimeoutSeconds = ja_v3_timeout_value($defaultTimeout);
+    $defaultTimeoutSeconds = ja_timeout_value($defaultTimeout);
     foreach ($queries as $name => $queryDef) {
         if (!is_array($queryDef)) {
             continue;
         }
-        $effective = ja_v3_timeout_value($queryDef['timeout'] ?? null) ?? $defaultTimeoutSeconds;
+        $effective = ja_timeout_value($queryDef['timeout'] ?? null) ?? $defaultTimeoutSeconds;
         $timeout = $queryDef['timeout'] ?? null;
-        if ($timeout !== null && ja_v3_timeout_value($timeout) === null) {
+        if ($timeout !== null && ja_timeout_value($timeout) === null) {
             $problems[] = (string) $name . ': timeout must be a positive integer in whole seconds.';
         }
         if ($effective !== null) {
             $connection = $queryDef['connection'] ?? null;
             $dsn = is_string($connection) && is_array($hosts[$connection] ?? null) ? ($hosts[$connection]['dsn'] ?? '') : '';
             $driver = is_string($dsn) && str_contains($dsn, ':') ? strtolower(trim(explode(':', $dsn, 2)[0])) : '';
-            if ($driver !== '' && !ja_v3_timeout_supported_driver($driver)) {
+            if ($driver !== '' && !ja_timeout_supported_driver($driver)) {
                 $problems[] = (string) $name . ": timeout is not enforced on the $driver PDO driver (only pgsql, mysql SELECTs and sqlsrv enforce a limit).";
             }
         }
@@ -267,9 +294,9 @@ function ja_v3_check_config(array $config): array
             $problems[] = "$name: the connection it names does not exist.";
         }
 
-        $declared = ja_v3_declared_params($queryDef);
-        $serverDeclared = ja_v3_declared_server_params($queryDef);
-        $arrayDeclared = ja_v3_declared_array_params($queryDef);
+        $declared = ja_declared_params($queryDef);
+        $serverDeclared = ja_declared_server_params($queryDef);
+        $arrayDeclared = ja_declared_array_params($queryDef);
         foreach ($serverDeclared as $parameter) {
             if (in_array($parameter, $declared, true)) {
                 $problems[] = "$name: server parameter $parameter is also declared as a client parameter.";
@@ -283,7 +310,7 @@ function ja_v3_check_config(array $config): array
             }
         }
         foreach (array_merge($declared, $serverDeclared) as $parameter) {
-            if (ja_v3_param_name_reserved($parameter)) {
+            if (ja_param_name_reserved($parameter)) {
                 $problems[] = "$name: parameter $parameter collides with a name the engine generates.";
             }
         }
@@ -302,16 +329,16 @@ function ja_v3_check_config(array $config): array
             }
         }
         foreach ($filters as $column) {
-            if (preg_match(JA_V3_COLUMN_PATTERN, $column) !== 1) {
+            if (preg_match(JA_COLUMN_PATTERN, $column) !== 1) {
                 $problems[] = "$name: filter column $column is not a valid identifier.";
             }
         }
-        foreach (ja_v3_keyset_problems($queryDef, is_string($kind) ? $kind : null) as $problem) {
+        foreach (ja_keyset_problems($queryDef, is_string($kind) ? $kind : null) as $problem) {
             $problems[] = "$name: $problem";
         }
 
         if ($hasSql) {
-            $placeholders = ja_v3_sql_placeholders((string) $sql);
+            $placeholders = ja_sql_placeholders((string) $sql);
             foreach ($placeholders as $placeholder) {
                 if (!in_array($placeholder, $declared, true) && !in_array($placeholder, $serverDeclared, true)) {
                     $problems[] = "$name: placeholder :$placeholder is not declared.";

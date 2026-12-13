@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/http.php';
-require_once __DIR__ . '/query_v3.php';
+require_once __DIR__ . '/query.php';
 
 /**
  * The upload endpoint's policy. Every rule comes from server configuration;
@@ -13,32 +13,12 @@ require_once __DIR__ . '/query_v3.php';
  */
 
 /**
- * Entry point for upload.php and the tests: returns
- * array{0: int, 1: array} — an HTTP status and a response body.
- * $realUpload moves the file with move_uploaded_file(); the tests pass
- * false to store regular files instead of real PHP uploads.
- */
-function ja_handle_upload(array $config, array $files, array $post, bool $realUpload = true): array
-{
-    try {
-        return ja_run_upload($config, $files, $post, $realUpload);
-    } catch (JaError $e) {
-        ja_log($config, 'upload refused: ' . $e->clientMessage, $e->logDetail);
-        return [$e->status, ja_error_response($config, $e->clientMessage, $e->logDetail)];
-    } catch (Throwable $e) {
-        $detail = get_class($e) . ': ' . $e->getMessage();
-        ja_log($config, 'upload failed', $detail);
-        return [500, ja_error_response($config, 'server error', $detail)];
-    }
-}
-
-/**
- * v3 upload entry point: the same server-side policy and stored result, but
- * the three-value auth result, HTTP 201 on success and RFC 9457 errors.
+ * Upload entry point: the server-side policy and stored result, the
+ * three-value auth result, HTTP 201 on success and RFC 9457 errors.
  *
  * @return array{0: int, 1: array, 2?: string}
  */
-function ja_handle_upload_v3(array $config, array $files, array $post, bool $realUpload = true, ?string $idempotencyKey = null, ?string $requestIdHeader = null): array
+function ja_handle_upload(array $config, array $files, array $post, bool $realUpload = true, ?string $idempotencyKey = null, ?string $requestIdHeader = null): array
 {
     // The request id (contract B.8): resolved once, before anything runs,
     // and carried by every response header and log line of this request.
@@ -47,38 +27,38 @@ function ja_handle_upload_v3(array $config, array $files, array $post, bool $rea
         // Idempotency is supported for writes and batches only (contract
         // B.2.4): an upload carrying the header is refused before auth runs.
         if ($idempotencyKey !== null) {
-            throw new JaV3Problem('Bad request', 400, 'bad_request', 'Idempotency-Key is not supported for uploads');
+            throw new JaProblem('Bad request', 400, 'bad_request', 'Idempotency-Key is not supported for uploads');
         }
-        ja_v3_authorize($config, 'upload', null);
+        ja_authorize($config, 'upload', null);
         $data = ja_store_upload($config, $files, $post, $realUpload);
         // Upload tracking (contract B.9): a tracked upload records its row
         // before answering, so a file never exists without its row. A sweep
         // failure is logged and never fails the upload.
-        $tracking = ja_v3_upload_tracking($config);
+        $tracking = ja_upload_tracking($config);
         if ($tracking !== null) {
-            ja_v3_record_upload($config, $tracking, $data, $post);
-            ja_v3_sweep_uploads($config, $tracking);
+            ja_record_upload($config, $tracking, $data, $post);
+            ja_sweep_uploads($config, $tracking);
         }
-        return ja_v3_with_request_id([201, $data]);
-    } catch (JaV3Problem $e) {
-        ja_log($config, 'v3 upload refused: ' . $e->errorCode, $e->getMessage());
-        return ja_v3_with_request_id([$e->status, ja_v3_error_body($config, $e->title, $e->status, $e->errorCode, $e->getMessage()), 'application/problem+json; charset=utf-8']);
+        return ja_with_request_id([201, $data]);
+    } catch (JaProblem $e) {
+        ja_log($config, 'upload refused: ' . $e->errorCode, $e->getMessage());
+        return ja_with_request_id([$e->status, ja_error_body($config, $e->title, $e->status, $e->errorCode, $e->getMessage()), 'application/problem+json; charset=utf-8']);
     } catch (JaError $e) {
-        ja_log($config, 'v3 upload refused: ' . $e->clientMessage, $e->logDetail);
-        [$status, $code, $title] = ja_v3_upload_error($e);
-        return ja_v3_with_request_id([$status, ja_v3_error_body($config, $title, $status, $code, $e->logDetail), 'application/problem+json; charset=utf-8']);
+        ja_log($config, 'upload refused: ' . $e->clientMessage, $e->logDetail);
+        [$status, $code, $title] = ja_upload_error($e);
+        return ja_with_request_id([$status, ja_error_body($config, $title, $status, $code, $e->logDetail), 'application/problem+json; charset=utf-8']);
     } catch (Throwable $e) {
         $detail = get_class($e) . ': ' . $e->getMessage();
-        ja_log($config, 'v3 upload failed', $detail);
-        $body = ja_v3_error_body($config, 'Server error', 500, 'server_error', $detail);
-        return ja_v3_with_request_id([500, $body, 'application/problem+json; charset=utf-8']);
+        ja_log($config, 'upload failed', $detail);
+        $body = ja_error_body($config, 'Server error', 500, 'server_error', $detail);
+        return ja_with_request_id([500, $body, 'application/problem+json; charset=utf-8']);
     } finally {
         ja_clear_request_id();
     }
 }
 
 /**
- * Maps the shared upload policy's refusals onto the v3 error table from the
+ * Maps the upload policy's refusals onto the problem table from the
  * explicit problem code the policy attached: an oversize file or image is
  * 413 too_large, a disallowed type/extension/MIME or a file that fails
  * sniffing is 415 unsupported_type, anything else is 400. The log message
@@ -86,7 +66,7 @@ function ja_handle_upload_v3(array $config, array $files, array $post, bool $rea
  *
  * @return array{0: int, 1: string, 2: string}
  */
-function ja_v3_upload_error(JaError $e): array
+function ja_upload_error(JaError $e): array
 {
     if ($e->status >= 500) {
         return [500, 'server_error', 'Server error'];
@@ -99,23 +79,10 @@ function ja_v3_upload_error(JaError $e): array
     };
 }
 
-function ja_run_upload(array $config, array $files, array $post, bool $realUpload): array
-{
-    // Uploads are writes: no configured auth hook, no upload.
-    if (!ja_auth_configured($config)) {
-        throw new JaError('unauthorized', 'auth hook is not configured; uploads are refused');
-    }
-    if (!ja_call_auth_hook($config, 'POST', true)) {
-        throw new JaError('unauthorized', 'auth hook denied the upload');
-    }
-
-    return [200, ['code' => 1, 'data' => ja_store_upload($config, $files, $post, $realUpload)]];
-}
-
 /**
  * Validates and stores one upload: folder map, type rules, real size,
  * content-detected MIME type, dimensions, server-generated name. Returns
- * the v3 success body; refusals are JaError with the v2 wording.
+ * the success body; refusals are JaError carrying a problem code.
  */
 function ja_store_upload(array $config, array $files, array $post, bool $realUpload): array
 {
@@ -155,14 +122,14 @@ function ja_store_upload(array $config, array $files, array $post, bool $realUpl
     $types = is_array($uploads['types'] ?? null) ? $uploads['types'] : [];
     $type = is_string($typeName) ? ($types[$typeName] ?? null) : null;
     if (!is_array($type)) {
-        throw new JaError('upload refused', 'upload type is not configured: ' . var_export($typeName, true), 200, 'unsupported_type', 415);
+        throw new JaError('upload refused', 'upload type is not configured: ' . var_export($typeName, true), 400, 'unsupported_type', 415);
     }
 
     // Real size from the received file, not the client's claim.
     $size = (int) filesize($file['tmp_name']);
     $maxSize = (int) ($type['max_size'] ?? 0);
     if ($maxSize > 0 && $size > $maxSize) {
-        throw new JaError('upload refused', "file is $size bytes, max $maxSize", 200, 'too_large', 413);
+        throw new JaError('upload refused', "file is $size bytes, max $maxSize", 400, 'too_large', 413);
     }
 
     // Extension from the original name, checked against the allowed list.
@@ -170,7 +137,7 @@ function ja_store_upload(array $config, array $files, array $post, bool $realUpl
     $extension = strtolower(pathinfo($originalName, PATHINFO_EXTENSION));
     $allowedExtensions = is_array($type['extensions'] ?? null) ? $type['extensions'] : [];
     if ($extension === '' || !in_array($extension, $allowedExtensions, true)) {
-        throw new JaError('upload refused', "extension $extension not allowed", 200, 'unsupported_type', 415);
+        throw new JaError('upload refused', "extension $extension not allowed", 400, 'unsupported_type', 415);
     }
 
     // MIME type determined from the content, never from the client.
@@ -182,21 +149,21 @@ function ja_store_upload(array $config, array $files, array $post, bool $realUpl
     finfo_close($finfo);
     $allowedMimes = is_array($type['mime_types'] ?? null) ? $type['mime_types'] : [];
     if (!is_string($mime) || $mime === '' || !in_array($mime, $allowedMimes, true)) {
-        throw new JaError('upload refused', "mime type " . var_export($mime, true) . " not allowed", 200, 'unsupported_type', 415);
+        throw new JaError('upload refused', "mime type " . var_export($mime, true) . " not allowed", 400, 'unsupported_type', 415);
     }
 
     // Types with dimension limits must decode as images, within the limits.
     if (isset($type['max_width']) || isset($type['max_height']) || str_starts_with($mime, 'image/')) {
         $imageInfo = @getimagesize($file['tmp_name']);
         if ($imageInfo === false) {
-            throw new JaError('upload refused', 'file does not decode as an image', 200, 'unsupported_type', 415);
+            throw new JaError('upload refused', 'file does not decode as an image', 400, 'unsupported_type', 415);
         }
         [$width, $height] = $imageInfo;
         $maxWidth = (int) ($type['max_width'] ?? 0);
         $maxHeight = (int) ($type['max_height'] ?? 0);
         if (($maxWidth > 0 && $width > $maxWidth) || ($maxHeight > 0 && $height > $maxHeight)) {
             // The contract maps an over-limit image to 413 too_large, like a file.
-            throw new JaError('upload refused', "image is {$width}x{$height}, max {$maxWidth}x{$maxHeight}", 200, 'too_large', 413);
+            throw new JaError('upload refused', "image is {$width}x{$height}, max {$maxWidth}x{$maxHeight}", 400, 'too_large', 413);
         }
     }
 
@@ -235,14 +202,14 @@ function ja_store_upload(array $config, array $files, array $post, bool $realUpl
  *
  * @param array{connection: string, table: string, ttl_hours: int} $tracking
  */
-function ja_v3_record_upload(array $config, array $tracking, array &$data, array $post): void
+function ja_record_upload(array $config, array $tracking, array &$data, array $post): void
 {
     $path = $data['folder'] . '/' . $data['file'];
     $data['path'] = $path;
     $host = $config['hosts'][$tracking['connection']] ?? null;
     if (!is_array($host)) {
-        ja_v3_delete_stored_upload($config, $data, $post);
-        throw new JaV3Problem('Server error', 500, 'server_error', 'uploads tracking connection is not configured');
+        ja_delete_stored_upload($config, $data, $post);
+        throw new JaProblem('Server error', 500, 'server_error', 'uploads tracking connection is not configured');
     }
     try {
         $pdo = ja_open_database($host);
@@ -253,22 +220,22 @@ function ja_v3_record_upload(array $config, array $tracking, array &$data, array
         $statement->bindValue(':ja_created_at', gmdate('Y-m-d H:i:s'), PDO::PARAM_STR);
         $statement->execute();
     } catch (Throwable $e) {
-        ja_v3_delete_stored_upload($config, $data, $post);
-        throw new JaV3Problem('Server error', 500, 'server_error', 'recording the upload failed: ' . $e->getMessage());
+        ja_delete_stored_upload($config, $data, $post);
+        throw new JaProblem('Server error', 500, 'server_error', 'recording the upload failed: ' . $e->getMessage());
     }
 }
 
 /** Deletes the file a stored upload just wrote (recording failed, B.9). */
-function ja_v3_delete_stored_upload(array $config, array $data, array $post): void
+function ja_delete_stored_upload(array $config, array $data, array $post): void
 {
-    $resolved = ja_v3_resolve_upload_path($config, $data['folder'] . '/' . $data['file']);
+    $resolved = ja_resolve_upload_path($config, $data['folder'] . '/' . $data['file']);
     if ($resolved !== null && is_file($resolved)) {
         @unlink($resolved);
     }
 }
 
 /**
- * The opportunistic unclaimed-file sweep (contract B.9.3): on a v3 upload,
+ * The opportunistic unclaimed-file sweep (contract B.9.3): on an upload,
  * at most once per fixed 1-hour interval (a small stamp file beside the
  * uploads in PHP), delete unclaimed files older than the time-to-live and
  * their rows, at most 100 per sweep. Failures are logged and never fail the
@@ -276,10 +243,10 @@ function ja_v3_delete_stored_upload(array $config, array $data, array $post): vo
  *
  * @param array{connection: string, table: string, ttl_hours: int} $tracking
  */
-function ja_v3_sweep_uploads(array $config, array $tracking): void
+function ja_sweep_uploads(array $config, array $tracking): void
 {
     try {
-        if (!ja_v3_sweep_due($config)) {
+        if (!ja_sweep_due($config)) {
             return;
         }
         $host = $config['hosts'][$tracking['connection']] ?? null;
@@ -308,13 +275,13 @@ function ja_v3_sweep_uploads(array $config, array $tracking): void
             if (!is_string($path)) {
                 continue;
             }
-            $resolved = ja_v3_resolve_upload_path($config, $path);
+            $resolved = ja_resolve_upload_path($config, $path);
             if ($resolved === null) {
-                ja_log($config, 'v3 upload sweep skipped a path outside the upload folders', $path);
+                ja_log($config, 'upload sweep skipped a path outside the upload folders', $path);
                 continue;
             }
             if (is_file($resolved) && !@unlink($resolved)) {
-                ja_log($config, 'v3 upload sweep could not delete a file', $path);
+                ja_log($config, 'upload sweep could not delete a file', $path);
                 continue;
             }
             $delete = $pdo->prepare("DELETE FROM {$tracking['table']} WHERE path = :ja_path AND claimed = 0");
@@ -322,7 +289,7 @@ function ja_v3_sweep_uploads(array $config, array $tracking): void
             $delete->execute();
         }
     } catch (Throwable $e) {
-        ja_log($config, 'v3 upload sweep failed', $e->getMessage());
+        ja_log($config, 'upload sweep failed', $e->getMessage());
     }
 }
 
@@ -333,7 +300,7 @@ function ja_v3_sweep_uploads(array $config, array $tracking): void
  * failing sweep does not retry on every upload; a stamp that cannot be
  * written means no sweep this time. No folder configured means no sweep.
  */
-function ja_v3_sweep_due(array $config): bool
+function ja_sweep_due(array $config): bool
 {
     $uploads = is_array($config['uploads'] ?? null) ? $config['uploads'] : [];
     $folders = is_array($uploads['folders'] ?? null) ? $uploads['folders'] : [];
@@ -364,7 +331,7 @@ function ja_v3_sweep_due(array $config): bool
  * (contract B.9.3): the folder name must be configured and the file name
  * must be a plain name resolving directly inside that folder's directory.
  */
-function ja_v3_resolve_upload_path(array $config, string $path): ?string
+function ja_resolve_upload_path(array $config, string $path): ?string
 {
     $slash = strpos($path, '/');
     if ($slash === false) {

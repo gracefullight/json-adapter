@@ -7,12 +7,12 @@ use PHPUnit\Framework\TestCase;
 use Symfony\Component\Yaml\Yaml;
 
 /**
- * Pins the adapter's real v3 responses to docs/openapi-v3.yaml: read, paged
+ * Pins the adapter's real responses to docs/openapi-v3.yaml: read, paged
  * read, write and the problem-details errors are validated against the
  * response schema the spec declares for their operation, so a change to
  * either side turns red here.
  */
-final class V3OpenApiConformanceTest extends TestCase
+final class OpenApiConformanceTest extends TestCase
 {
     private string $dbFile;
 
@@ -26,7 +26,7 @@ final class V3OpenApiConformanceTest extends TestCase
 
     protected function setUp(): void
     {
-        $this->dbFile = (string) tempnam(sys_get_temp_dir(), 'ja_v3_openapi_');
+        $this->dbFile = (string) tempnam(sys_get_temp_dir(), 'ja_openapi_');
         $pdo = new PDO('sqlite:' . $this->dbFile);
         $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
         $pdo->exec('CREATE TABLE users (
@@ -145,7 +145,7 @@ final class V3OpenApiConformanceTest extends TestCase
 
     public function testUnsupportedTypeErrorConformsToTheSpec(): void
     {
-        [$status, $body] = ja_handle_query_v3($this->config(), 'POST', [], 'x', 'text/plain');
+        [$status, $body] = ja_handle_query($this->config(), 'POST', [], 'x', 'text/plain');
 
         self::assertSame(415, $status);
         $this->assertConformsToResponse('415', $body, 'post');
@@ -153,9 +153,9 @@ final class V3OpenApiConformanceTest extends TestCase
 
     public function testUploadResponseConformsToTheSpec(): void
     {
-        $dir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'ja_v3_openapi_up_' . bin2hex(random_bytes(4));
+        $dir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'ja_openapi_up_' . bin2hex(random_bytes(4));
         mkdir($dir, 0777, true);
-        $tmp = (string) tempnam(sys_get_temp_dir(), 'ja_v3_openapi_file_');
+        $tmp = (string) tempnam(sys_get_temp_dir(), 'ja_openapi_file_');
         file_put_contents($tmp, "hello\n");
         try {
             $config = $this->config([
@@ -167,7 +167,7 @@ final class V3OpenApiConformanceTest extends TestCase
                 ],
             ]);
             $files = ['file' => ['name' => 'notes.txt', 'tmp_name' => $tmp, 'error' => UPLOAD_ERR_OK, 'size' => 1]];
-            [$status, $body] = ja_handle_upload_v3($config, $files, ['folder' => 'doc'], false);
+            [$status, $body] = ja_handle_upload($config, $files, ['folder' => 'doc'], false);
 
             self::assertSame(201, $status);
             $schema = $this->resolvePointer('paths/~1upload/post/responses/201/content/application~1json/schema');
@@ -184,12 +184,12 @@ final class V3OpenApiConformanceTest extends TestCase
 
     private function read(array $query, array $overrides = []): array
     {
-        return ja_handle_query_v3($this->config($overrides), 'GET', $query);
+        return ja_handle_query($this->config($overrides), 'GET', $query);
     }
 
     private function write(string $body, array $overrides = []): array
     {
-        return ja_handle_query_v3(
+        return ja_handle_query(
             $this->config(array_replace_recursive(['auth' => ['hook' => static fn (): bool => true]], $overrides)),
             'POST',
             [],
@@ -288,27 +288,25 @@ final class V3OpenApiConformanceTest extends TestCase
             'auth' => ['hook' => null],
             'paging' => ['default_size' => 2, 'max_size' => 3],
             'hosts' => ['main' => ['dsn' => 'sqlite:' . $this->dbFile]],
-            'v3' => [
-                'queries' => [
-                    'getUser' => [
-                        'kind' => 'read',
-                        'connection' => 'main',
-                        'sql' => 'SELECT id, name, age FROM users WHERE id = :id',
-                        'params' => ['id'],
-                    ],
-                    'listUsers' => [
-                        'kind' => 'read',
-                        'connection' => 'main',
-                        'sql' => 'SELECT id, name, age FROM users WHERE {filters} ORDER BY id',
-                        'params' => [],
-                        'filters' => ['id', 'name', 'age'],
-                    ],
-                    'insertUser' => [
-                        'kind' => 'write',
-                        'connection' => 'main',
-                        'sql' => 'INSERT INTO users (name, age) VALUES (:name, :age)',
-                        'params' => ['name', 'age'],
-                    ],
+            'queries' => [
+                'getUser' => [
+                    'kind' => 'read',
+                    'connection' => 'main',
+                    'sql' => 'SELECT id, name, age FROM users WHERE id = :id',
+                    'params' => ['id'],
+                ],
+                'listUsers' => [
+                    'kind' => 'read',
+                    'connection' => 'main',
+                    'sql' => 'SELECT id, name, age FROM users WHERE {filters} ORDER BY id',
+                    'params' => [],
+                    'filters' => ['id', 'name', 'age'],
+                ],
+                'insertUser' => [
+                    'kind' => 'write',
+                    'connection' => 'main',
+                    'sql' => 'INSERT INTO users (name, age) VALUES (:name, :age)',
+                    'params' => ['name', 'age'],
                 ],
             ],
         ];

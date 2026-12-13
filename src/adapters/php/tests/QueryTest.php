@@ -6,12 +6,11 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Covers protocol v3 (docs/backend-contract.md Part B) against SQLite:
+ * Covers the protocol (docs/backend-contract.md Part B) against SQLite:
  * version selection, named queries and parameters, filters, strict paging,
  * method/kind checks, the three-value auth hook, problem details and uploads.
- * v2 behaviour stays covered by AdapterTest.
  */
-final class V3Test extends TestCase
+final class QueryTest extends TestCase
 {
     private string $dbFile;
 
@@ -24,8 +23,8 @@ final class V3Test extends TestCase
 
     protected function setUp(): void
     {
-        $this->dbFile = (string) tempnam(sys_get_temp_dir(), 'ja_v3_db_');
-        $this->otherDbFile = (string) tempnam(sys_get_temp_dir(), 'ja_v3_other_db_');
+        $this->dbFile = (string) tempnam(sys_get_temp_dir(), 'ja_db_');
+        $this->otherDbFile = (string) tempnam(sys_get_temp_dir(), 'ja_other_db_');
         $pdo = new PDO('sqlite:' . $this->dbFile);
         $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
         $pdo->exec('CREATE TABLE users (
@@ -41,7 +40,7 @@ final class V3Test extends TestCase
         $insert->execute(['carol', 20, 'inactive', '2026-03-01']);
         $insert->execute(['dave', 50, 'active', '2026-04-01']);
 
-        $this->uploadDir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'ja_v3_up_' . bin2hex(random_bytes(4));
+        $this->uploadDir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'ja_up_' . bin2hex(random_bytes(4));
         mkdir($this->uploadDir, 0777, true);
 
         // The idempotency table a site creates and names in the connection
@@ -91,102 +90,100 @@ final class V3Test extends TestCase
                     'dsn' => 'sqlite:' . $this->otherDbFile,
                 ],
             ],
-            'v3' => [
-                'queries' => [
-                    'getUser' => [
-                        'kind' => 'read',
-                        'connection' => 'main',
-                        'sql' => 'SELECT id, name, age, status FROM users WHERE id = :id',
-                        'params' => ['id'],
+            'queries' => [
+                'getUser' => [
+                    'kind' => 'read',
+                    'connection' => 'main',
+                    'sql' => 'SELECT id, name, age, status FROM users WHERE id = :id',
+                    'params' => ['id'],
+                ],
+                'listUsers' => [
+                    'kind' => 'read',
+                    'connection' => 'main',
+                    'sql' => 'SELECT id, name, age, status FROM users WHERE {filters} ORDER BY id',
+                    'params' => [],
+                    'filters' => ['id', 'name', 'age', 'status', 'created_at'],
+                ],
+                'listUsersKeyset' => [
+                    'kind' => 'read',
+                    'connection' => 'main',
+                    'sql' => 'SELECT id, name, age, status FROM users WHERE {filters}',
+                    'params' => [],
+                    'filters' => ['id', 'name', 'age', 'status'],
+                    'keyset' => [
+                        ['column' => 'age', 'order' => 'desc'],
+                        ['column' => 'id', 'order' => 'desc'],
                     ],
-                    'listUsers' => [
-                        'kind' => 'read',
-                        'connection' => 'main',
-                        'sql' => 'SELECT id, name, age, status FROM users WHERE {filters} ORDER BY id',
-                        'params' => [],
-                        'filters' => ['id', 'name', 'age', 'status', 'created_at'],
-                    ],
-                    'listUsersKeyset' => [
-                        'kind' => 'read',
-                        'connection' => 'main',
-                        'sql' => 'SELECT id, name, age, status FROM users WHERE {filters}',
-                        'params' => [],
-                        'filters' => ['id', 'name', 'age', 'status'],
-                        'keyset' => [
-                            ['column' => 'age', 'order' => 'desc'],
-                            ['column' => 'id', 'order' => 'desc'],
-                        ],
-                    ],
-                    'countByStatus' => [
-                        'kind' => 'read',
-                        'connection' => 'main',
-                        'sql' => 'SELECT id, name FROM users WHERE status = :status AND {filters} ORDER BY id',
-                        'params' => ['status'],
-                        'filters' => ['age'],
-                    ],
-                    'getUsersByIds' => [
-                        'kind' => 'read',
-                        'connection' => 'main',
-                        'sql' => 'SELECT id, name, age, status FROM users WHERE id IN (:ids) ORDER BY id',
-                        'params' => ['ids'],
-                        'array_params' => ['ids'],
-                    ],
-                    'getUsersByIdsTwice' => [
-                        'kind' => 'read',
-                        'connection' => 'main',
-                        'sql' => 'SELECT id, name, age, status FROM users WHERE id IN (:ids) OR id IN (:ids) ORDER BY id',
-                        'params' => ['ids'],
-                        'array_params' => ['ids'],
-                    ],
-                    'insertUser' => [
-                        'kind' => 'write',
-                        'connection' => 'main',
-                        'sql' => 'INSERT INTO users (name, age, status) VALUES (:name, :age, :status)',
-                        'params' => ['name', 'age', 'status'],
-                    ],
-                    'deactivateUsers' => [
-                        'kind' => 'write',
-                        'connection' => 'main',
-                        'sql' => "UPDATE users SET status = 'inactive' WHERE id IN (:ids)",
-                        'params' => ['ids'],
-                        'array_params' => ['ids'],
-                    ],
-                    'renameUser' => [
-                        'kind' => 'write',
-                        'connection' => 'main',
-                        'sql' => 'UPDATE users SET name = :name WHERE id = :id',
-                        'params' => ['name', 'id'],
-                    ],
-                    'getOwnUser' => [
-                        'kind' => 'read',
-                        'connection' => 'main',
-                        'sql' => 'SELECT id, name, age, status FROM users WHERE id = :userId',
-                        'params' => [],
-                        'server_params' => ['userId'],
-                    ],
-                    'renameOwnUser' => [
-                        'kind' => 'write',
-                        'connection' => 'main',
-                        'sql' => 'UPDATE users SET name = :name WHERE id = :userId',
-                        'params' => ['name'],
-                        'server_params' => ['userId'],
-                    ],
-                    'insertUserOther' => [
-                        'kind' => 'write',
-                        'connection' => 'other',
-                        'sql' => 'INSERT INTO users (name, age, status) VALUES (:name, :age, :status)',
-                        'params' => ['name', 'age', 'status'],
-                    ],
-                    'nullableKeyset' => [
-                        'kind' => 'read',
-                        'connection' => 'main',
-                        'sql' => 'SELECT id, name, age, status FROM users WHERE {filters}',
-                        'params' => [],
-                        'filters' => ['status'],
-                        'keyset' => [
-                            ['column' => 'age', 'order' => 'asc'],
-                            ['column' => 'id', 'order' => 'asc'],
-                        ],
+                ],
+                'countByStatus' => [
+                    'kind' => 'read',
+                    'connection' => 'main',
+                    'sql' => 'SELECT id, name FROM users WHERE status = :status AND {filters} ORDER BY id',
+                    'params' => ['status'],
+                    'filters' => ['age'],
+                ],
+                'getUsersByIds' => [
+                    'kind' => 'read',
+                    'connection' => 'main',
+                    'sql' => 'SELECT id, name, age, status FROM users WHERE id IN (:ids) ORDER BY id',
+                    'params' => ['ids'],
+                    'array_params' => ['ids'],
+                ],
+                'getUsersByIdsTwice' => [
+                    'kind' => 'read',
+                    'connection' => 'main',
+                    'sql' => 'SELECT id, name, age, status FROM users WHERE id IN (:ids) OR id IN (:ids) ORDER BY id',
+                    'params' => ['ids'],
+                    'array_params' => ['ids'],
+                ],
+                'insertUser' => [
+                    'kind' => 'write',
+                    'connection' => 'main',
+                    'sql' => 'INSERT INTO users (name, age, status) VALUES (:name, :age, :status)',
+                    'params' => ['name', 'age', 'status'],
+                ],
+                'deactivateUsers' => [
+                    'kind' => 'write',
+                    'connection' => 'main',
+                    'sql' => "UPDATE users SET status = 'inactive' WHERE id IN (:ids)",
+                    'params' => ['ids'],
+                    'array_params' => ['ids'],
+                ],
+                'renameUser' => [
+                    'kind' => 'write',
+                    'connection' => 'main',
+                    'sql' => 'UPDATE users SET name = :name WHERE id = :id',
+                    'params' => ['name', 'id'],
+                ],
+                'getOwnUser' => [
+                    'kind' => 'read',
+                    'connection' => 'main',
+                    'sql' => 'SELECT id, name, age, status FROM users WHERE id = :userId',
+                    'params' => [],
+                    'server_params' => ['userId'],
+                ],
+                'renameOwnUser' => [
+                    'kind' => 'write',
+                    'connection' => 'main',
+                    'sql' => 'UPDATE users SET name = :name WHERE id = :userId',
+                    'params' => ['name'],
+                    'server_params' => ['userId'],
+                ],
+                'insertUserOther' => [
+                    'kind' => 'write',
+                    'connection' => 'other',
+                    'sql' => 'INSERT INTO users (name, age, status) VALUES (:name, :age, :status)',
+                    'params' => ['name', 'age', 'status'],
+                ],
+                'nullableKeyset' => [
+                    'kind' => 'read',
+                    'connection' => 'main',
+                    'sql' => 'SELECT id, name, age, status FROM users WHERE {filters}',
+                    'params' => [],
+                    'filters' => ['status'],
+                    'keyset' => [
+                        ['column' => 'age', 'order' => 'asc'],
+                        ['column' => 'id', 'order' => 'asc'],
                     ],
                 ],
             ],
@@ -213,7 +210,7 @@ final class V3Test extends TestCase
      */
     private function read(array $config, array $query): array
     {
-        return ja_handle_query_v3($config, 'GET', $query);
+        return ja_handle_query($config, 'GET', $query);
     }
 
     /**
@@ -221,7 +218,7 @@ final class V3Test extends TestCase
      */
     private function write(array $config, string $body, string $contentType = 'application/json; charset=utf-8'): array
     {
-        return ja_handle_query_v3($config, 'POST', [], $body, $contentType);
+        return ja_handle_query($config, 'POST', [], $body, $contentType);
     }
 
     /**
@@ -229,7 +226,7 @@ final class V3Test extends TestCase
      */
     private function keyedWrite(array $config, string $body, ?string $key): array
     {
-        return ja_handle_query_v3($config, 'POST', [], $body, 'application/json; charset=utf-8', $key);
+        return ja_handle_query($config, 'POST', [], $body, 'application/json; charset=utf-8', $key);
     }
 
     private function userCount(): int
@@ -247,28 +244,36 @@ final class V3Test extends TestCase
 
     // -- version selection -------------------------------------------------
 
-    public function testMissingVersionHeaderSelectsV3(): void
+    public function testMissingVersionHeaderIsAccepted(): void
     {
-        self::assertSame('v3', ja_protocol_version([]));
+        ja_check_protocol_version([]);
+        $this->addToAssertionCount(1);
     }
 
-    public function testVersionTwoSelectsV2(): void
+    public function testVersionThreeIsAccepted(): void
     {
-        self::assertSame('v2', ja_protocol_version(['X-JA-Version' => '2']));
+        ja_check_protocol_version(['X-JA-Version' => '3']);
+        $this->addToAssertionCount(1);
     }
 
-    public function testVersionThreeSelectsV3(): void
+    public function testVersionTwoIsRefusedLikeAnyOtherValue(): void
     {
-        self::assertSame('v3', ja_protocol_version(['X-JA-Version' => '3']));
+        try {
+            ja_check_protocol_version(['X-JA-Version' => '2']);
+            self::fail('expected a JaProblem');
+        } catch (JaProblem $e) {
+            self::assertSame(400, $e->status);
+            self::assertSame('bad_request', $e->errorCode);
+        }
     }
 
     #[DataProvider('badVersionProvider')]
     public function testAnyOtherVersionValueIsABadRequest(string $value): void
     {
         try {
-            ja_protocol_version(['X-JA-Version' => $value]);
-            self::fail('expected a JaV3Problem');
-        } catch (JaV3Problem $e) {
+            ja_check_protocol_version(['X-JA-Version' => $value]);
+            self::fail('expected a JaProblem');
+        } catch (JaProblem $e) {
             self::assertSame(400, $e->status);
             self::assertSame('bad_request', $e->errorCode);
         }
@@ -277,20 +282,20 @@ final class V3Test extends TestCase
     /** @return array<string, array{0: string}> */
     public static function badVersionProvider(): array
     {
-        return ['4' => ['4'], '3.0' => ['3.0'], 'four' => ['four'], 'empty' => ['']];
+        return ['2' => ['2'], '4' => ['4'], '3.0' => ['3.0'], 'four' => ['four'], 'empty' => ['']];
     }
 
     public function testProblemBodyHasTheContractFields(): void
     {
-        $body = ja_v3_error_body(null, 'Unknown query', 404, 'unknown_query');
+        $body = ja_error_body(null, 'Unknown query', 404, 'unknown_query');
         self::assertSame(['type' => 'about:blank', 'title' => 'Unknown query', 'status' => 404, 'code' => 'unknown_query'], $body);
     }
 
     public function testDetailIsOnlyPresentWithDebug(): void
     {
-        self::assertArrayNotHasKey('detail', ja_v3_error_body(null, 'Bad request', 400, 'bad_request', 'why'));
-        self::assertSame('why', ja_v3_error_body(['debug' => true], 'Bad request', 400, 'bad_request', 'why')['detail']);
-        self::assertArrayNotHasKey('detail', ja_v3_error_body(['debug' => true], 'Bad request', 400, 'bad_request'));
+        self::assertArrayNotHasKey('detail', ja_error_body(null, 'Bad request', 400, 'bad_request', 'why'));
+        self::assertSame('why', ja_error_body(['debug' => true], 'Bad request', 400, 'bad_request', 'why')['detail']);
+        self::assertArrayNotHasKey('detail', ja_error_body(['debug' => true], 'Bad request', 400, 'bad_request'));
     }
 
     // -- reads -------------------------------------------------------------
@@ -438,7 +443,7 @@ final class V3Test extends TestCase
 
     public function testPutOnTheQueryEndpointIs405(): void
     {
-        [$status, $body, $contentType] = ja_handle_query_v3($this->config(), 'PUT', []);
+        [$status, $body, $contentType] = ja_handle_query($this->config(), 'PUT', []);
         self::assertSame(405, $status);
         self::assertSame('wrong_method', $body['code']);
         self::assertSame('application/problem+json; charset=utf-8', $contentType);
@@ -559,16 +564,16 @@ final class V3Test extends TestCase
     {
         // The recording statement proves a keyset read never runs the COUNT
         // half of page paging (contract B.6): exactly one statement, no COUNT.
-        JaV3TestRecordingStatement::reset();
+        JaQueryTestRecordingStatement::reset();
         $config = $this->config();
         $config['hosts']['main']['options'] = [
-            PDO::ATTR_STATEMENT_CLASS => [JaV3TestRecordingStatement::class],
+            PDO::ATTR_STATEMENT_CLASS => [JaQueryTestRecordingStatement::class],
         ];
         [$status, $body] = $this->read($config, ['name' => 'listUsersKeyset', 'after' => '', 'size' => '2']);
         self::assertSame(200, $status);
         self::assertTrue($body['page']['hasMore']);
 
-        $executed = JaV3TestRecordingStatement::$executedSql;
+        $executed = JaQueryTestRecordingStatement::$executedSql;
         self::assertCount(1, $executed);
         self::assertStringNotContainsString('COUNT(*)', $executed[0], 'a keyset read must run no COUNT');
     }
@@ -611,7 +616,7 @@ final class V3Test extends TestCase
         // snapshot COUNT + page together). MySQL/MariaDB already defaults to
         // REPEATABLE READ, SQLite transactions are snapshots, and every
         // other driver keeps its default level — never raised.
-        self::assertSame($expected, ja_v3_paging_isolation_statement($driver));
+        self::assertSame($expected, ja_paging_isolation_statement($driver));
     }
 
     /** @return array<string, array{0: string, 1: ?string}> */
@@ -667,18 +672,18 @@ final class V3Test extends TestCase
      */
     private function assertNoCountStatementRan(string $totalValue): void
     {
-        JaV3TestRecordingStatement::reset();
+        JaQueryTestRecordingStatement::reset();
         $config = $this->config();
         $config['hosts']['main']['options'] = [
             // One-element array: class name only, no constructor arguments
             // (PDO rejects an arguments element for user statements).
-            PDO::ATTR_STATEMENT_CLASS => [JaV3TestRecordingStatement::class],
+            PDO::ATTR_STATEMENT_CLASS => [JaQueryTestRecordingStatement::class],
         ];
         [$status, $body] = $this->read($config, ['name' => 'listUsers', 'page' => '1', 'size' => '2', 'total' => $totalValue]);
         self::assertSame(200, $status);
         self::assertSame(true, $body['page']['hasMore']);
 
-        $executed = JaV3TestRecordingStatement::$executedSql;
+        $executed = JaQueryTestRecordingStatement::$executedSql;
         self::assertNotEmpty($executed);
         foreach ($executed as $sql) {
             self::assertStringNotContainsString('COUNT(*)', $sql, 'total=false must run no COUNT');
@@ -1034,7 +1039,7 @@ final class V3Test extends TestCase
     {
         $base = $this->config();
         $base['auth'] = ['hook' => static fn (): bool => true];
-        $base['v3']['queries']['badWrite'] = [
+        $base['queries']['badWrite'] = [
             'kind' => 'write',
             'connection' => 'main',
             'sql' => 'UPDATE users SET name = :name WHERE {filters}',
@@ -1094,7 +1099,7 @@ final class V3Test extends TestCase
         self::assertSame('forbidden', $body['code']);
     }
 
-    public function testHookReceivesTheV3Context(): void
+    public function testHookReceivesTheContext(): void
     {
         $seen = null;
         $hook = static function (array $context) use (&$seen): bool {
@@ -1106,12 +1111,6 @@ final class V3Test extends TestCase
         self::assertSame('read', $seen['operation']);
         self::assertSame('getUser', $seen['name']);
         self::assertFalse($seen['is_write']);
-    }
-
-    public function testV2HookContractStillReturnsABoolean(): void
-    {
-        self::assertTrue(ja_call_auth_hook(['auth' => ['hook' => static fn (): bool => true]], 'GET', false));
-        self::assertFalse(ja_call_auth_hook(['auth' => ['hook' => static fn (): bool => false]], 'GET', false));
     }
 
     // -- server parameters (contract B.4/B.8) ------------------------------
@@ -1407,7 +1406,7 @@ final class V3Test extends TestCase
 
     // -- uploads -----------------------------------------------------------
 
-    public function testV3UploadReturns201WithTheV3Body(): void
+    public function testUploadReturns201(): void
     {
         [$status, $body] = $this->upload($this->config(['auth' => ['hook' => static fn (): bool => true]]));
         self::assertSame(201, $status);
@@ -1418,7 +1417,7 @@ final class V3Test extends TestCase
         self::assertFileExists($this->uploadDir . DIRECTORY_SEPARATOR . $body['file']);
     }
 
-    public function testV3UploadWithoutHookIs403(): void
+    public function testUploadWithoutHookIs403(): void
     {
         [$status, $body] = $this->upload($this->config());
         self::assertSame(403, $status);
@@ -1426,21 +1425,21 @@ final class V3Test extends TestCase
         self::assertSame([], glob($this->uploadDir . '/*') ?: []);
     }
 
-    public function testV3UploadWithNullHookIs401(): void
+    public function testUploadWithNullHookIs401(): void
     {
         [$status, $body] = $this->upload($this->config(['auth' => ['hook' => static fn (): ?bool => null]]));
         self::assertSame(401, $status);
         self::assertSame('unauthenticated', $body['code']);
     }
 
-    public function testV3UploadWithDenyingHookIs403(): void
+    public function testUploadWithDenyingHookIs403(): void
     {
         [$status, $body] = $this->upload($this->config(['auth' => ['hook' => static fn (): bool => false]]));
         self::assertSame(403, $status);
         self::assertSame('forbidden', $body['code']);
     }
 
-    public function testV3UploadTooLargeIs413(): void
+    public function testUploadTooLargeIs413(): void
     {
         [$status, $body] = $this->upload(
             $this->config(['auth' => ['hook' => static fn (): bool => true]]),
@@ -1451,7 +1450,7 @@ final class V3Test extends TestCase
         self::assertSame('too_large', $body['code']);
     }
 
-    public function testV3UploadBadTypeIs415(): void
+    public function testUploadBadTypeIs415(): void
     {
         [$status, $body] = $this->upload(
             $this->config(['auth' => ['hook' => static fn (): bool => true]]),
@@ -1462,7 +1461,7 @@ final class V3Test extends TestCase
         self::assertSame('unsupported_type', $body['code']);
     }
 
-    public function testV3UploadSpoofedMimeIs415(): void
+    public function testUploadSpoofedMimeIs415(): void
     {
         [$status, $body] = $this->upload(
             $this->config(['auth' => ['hook' => static fn (): bool => true]]),
@@ -1473,7 +1472,7 @@ final class V3Test extends TestCase
         self::assertSame('unsupported_type', $body['code']);
     }
 
-    public function testV3UploadOversizeImageIs413(): void
+    public function testUploadOversizeImageIs413(): void
     {
         // A real 2x2 PNG against a 1x1 image limit: the contract maps an
         // over-limit image to 413 too_large, like an oversize file.
@@ -1512,7 +1511,7 @@ final class V3Test extends TestCase
             . $chunk('IEND', '');
     }
 
-    public function testV3UploadUndecodableImageIs415(): void
+    public function testUploadUndecodableImageIs415(): void
     {
         // Allowed extension and sniffed MIME, but the image does not decode.
         $config = $this->config([
@@ -1537,7 +1536,7 @@ final class V3Test extends TestCase
      */
     private function upload(array $config, string $name = 'notes.txt', string $content = "hello", ?string $type = null): array
     {
-        $tmp = (string) tempnam(sys_get_temp_dir(), 'ja_v3_file_');
+        $tmp = (string) tempnam(sys_get_temp_dir(), 'ja_file_');
         file_put_contents($tmp, $content);
         $this->tempFiles[] = $tmp;
 
@@ -1555,7 +1554,7 @@ final class V3Test extends TestCase
         if ($type !== null) {
             $post['type'] = $type;
         }
-        [$status, $body] = ja_handle_upload_v3($config, $files, $post, false);
+        [$status, $body] = ja_handle_upload($config, $files, $post, false);
         return [$status, $body];
     }
 
@@ -1724,7 +1723,7 @@ final class V3Test extends TestCase
         $pdo->exec("INSERT INTO ja_idempotency_keys (idempotency_key, fingerprint, response_body, created_at)
             VALUES ('order-1008', 'pending', NULL, '2026-01-01 00:00:00')");
 
-        $fingerprint = ja_v3_fingerprint([[
+        $fingerprint = ja_fingerprint([[
             'name' => 'insertUser',
             'params' => ['name' => 'eve', 'age' => 22, 'status' => 'active'],
             'server' => [],
@@ -1764,7 +1763,7 @@ final class V3Test extends TestCase
 
     public function testReadIgnoresTheHeader(): void
     {
-        [$status, $body] = ja_handle_query_v3(
+        [$status, $body] = ja_handle_query(
             $this->config(),
             'GET',
             ['name' => 'getUser', 'params' => '{"id":1}'],
@@ -1779,12 +1778,12 @@ final class V3Test extends TestCase
 
     public function testUploadWithTheHeaderIs400(): void
     {
-        $tmp = (string) tempnam(sys_get_temp_dir(), 'ja_v3_file_');
+        $tmp = (string) tempnam(sys_get_temp_dir(), 'ja_file_');
         file_put_contents($tmp, 'hello');
         $this->tempFiles[] = $tmp;
         $files = ['file' => ['name' => 'notes.txt', 'type' => 'text/plain', 'tmp_name' => $tmp, 'error' => UPLOAD_ERR_OK, 'size' => 5]];
 
-        [$status, $body] = ja_handle_upload_v3($this->allowConfig(), $files, ['folder' => 'doc'], false, 'order-1009');
+        [$status, $body] = ja_handle_upload($this->allowConfig(), $files, ['folder' => 'doc'], false, 'order-1009');
 
         self::assertSame(400, $status);
         self::assertSame('bad_request', $body['code']);
@@ -1797,69 +1796,69 @@ final class V3Test extends TestCase
         // pgsql statement_timeout: SQLSTATE 57014.
         $pgsql = new PDOException('canceling statement due to statement timeout');
         $pgsql->errorInfo = ['57014', 0, 'canceling statement due to statement timeout'];
-        self::assertTrue(ja_v3_is_timeout_error($pgsql));
+        self::assertTrue(ja_is_timeout_error($pgsql));
 
         // MySQL MAX_EXECUTION_TIME expiry: error 3024 / HY000.
         $mysql = new PDOException('Query execution was interrupted, maximum statement execution time exceeded');
         $mysql->errorInfo = ['HY000', 3024, 'Query execution was interrupted'];
-        self::assertTrue(ja_v3_is_timeout_error($mysql));
+        self::assertTrue(ja_is_timeout_error($mysql));
 
         // sqlsrv "Query timeout expired": SQLSTATE HYT00.
         $sqlsrv = new PDOException('Query timeout expired');
         $sqlsrv->errorInfo = ['HYT00', 0, 'Query timeout expired'];
-        self::assertTrue(ja_v3_is_timeout_error($sqlsrv));
+        self::assertTrue(ja_is_timeout_error($sqlsrv));
 
         // SQL Server error 105 is "Unclosed quotation mark" -- a syntax
         // error, never a timeout.
         $sql105 = new PDOException('Unclosed quotation mark after the character string');
         $sql105->errorInfo = ['HY000', 105, "Unclosed quotation mark after the character string ''."];
-        self::assertFalse(ja_v3_is_timeout_error($sql105));
+        self::assertFalse(ja_is_timeout_error($sql105));
 
         // An ordinary failure is never a timeout.
         $other = new PDOException('no such table: users');
         $other->errorInfo = ['42S02', 1146, 'Table does not exist'];
-        self::assertFalse(ja_v3_is_timeout_error($other));
+        self::assertFalse(ja_is_timeout_error($other));
 
-        self::assertTrue(ja_v3_timeout_supported_driver('pgsql'));
-        self::assertTrue(ja_v3_timeout_supported_driver('MySQL'));
-        self::assertTrue(ja_v3_timeout_supported_driver('sqlsrv'));
-        self::assertFalse(ja_v3_timeout_supported_driver('sqlite'));
-        self::assertFalse(ja_v3_timeout_supported_driver('oci'));
+        self::assertTrue(ja_timeout_supported_driver('pgsql'));
+        self::assertTrue(ja_timeout_supported_driver('MySQL'));
+        self::assertTrue(ja_timeout_supported_driver('sqlsrv'));
+        self::assertFalse(ja_timeout_supported_driver('sqlite'));
+        self::assertFalse(ja_timeout_supported_driver('oci'));
     }
 
     public function testTimeoutStatementText(): void
     {
         // pgsql: bare milliseconds, no quoting (an unquoted unit suffix
         // such as 30s is a syntax error in PostgreSQL).
-        self::assertSame('SET LOCAL statement_timeout = 30000', ja_v3_timeout_statement('pgsql', 30, 'select'));
-        self::assertSame('SET LOCAL statement_timeout = 1000', ja_v3_timeout_statement('PgSQL', 1, 'update'));
+        self::assertSame('SET LOCAL statement_timeout = 30000', ja_timeout_statement('pgsql', 30, 'select'));
+        self::assertSame('SET LOCAL statement_timeout = 1000', ja_timeout_statement('PgSQL', 1, 'update'));
         // mysql: SELECTs only, milliseconds.
-        self::assertSame('SET SESSION MAX_EXECUTION_TIME = 30000', ja_v3_timeout_statement('mysql', 30, 'select'));
-        self::assertNull(ja_v3_timeout_statement('mysql', 30, 'update'));
-        self::assertNull(ja_v3_timeout_statement('mysql', 30, ''));
+        self::assertSame('SET SESSION MAX_EXECUTION_TIME = 30000', ja_timeout_statement('mysql', 30, 'select'));
+        self::assertNull(ja_timeout_statement('mysql', 30, 'update'));
+        self::assertNull(ja_timeout_statement('mysql', 30, ''));
         // sqlsrv: no SQL statement (the query-timeout attribute carries it).
-        self::assertNull(ja_v3_timeout_statement('sqlsrv', 30, 'select'));
+        self::assertNull(ja_timeout_statement('sqlsrv', 30, 'select'));
         // sqlite and unknown drivers: nothing is enforced.
-        self::assertNull(ja_v3_timeout_statement('sqlite', 30, 'select'));
-        self::assertNull(ja_v3_timeout_statement('oci', 30, 'select'));
-        self::assertNull(ja_v3_timeout_statement('', 30, 'select'));
+        self::assertNull(ja_timeout_statement('sqlite', 30, 'select'));
+        self::assertNull(ja_timeout_statement('oci', 30, 'select'));
+        self::assertNull(ja_timeout_statement('', 30, 'select'));
     }
 
     public function testTimeoutResolution(): void
     {
         $queryDef = ['timeout' => 7];
-        self::assertSame(7, ja_v3_query_timeout($this->config(), $queryDef));
+        self::assertSame(7, ja_query_timeout($this->config(), $queryDef));
 
         $config = $this->config();
-        $config['v3']['query_timeout'] = 30;
-        self::assertSame(30, ja_v3_query_timeout($config, []));
-        self::assertSame(7, ja_v3_query_timeout($config, $queryDef));
+        $config['query_timeout'] = 30;
+        self::assertSame(30, ja_query_timeout($config, []));
+        self::assertSame(7, ja_query_timeout($config, $queryDef));
 
         // Invalid configured values are treated as unset at request time.
-        self::assertNull(ja_v3_query_timeout($this->config(), ['timeout' => 0]));
-        self::assertNull(ja_v3_query_timeout($this->config(), ['timeout' => -1]));
-        self::assertNull(ja_v3_query_timeout($this->config(), ['timeout' => 'soon']));
-        self::assertSame(5, ja_v3_query_timeout($this->config(), ['timeout' => '5']));
+        self::assertNull(ja_query_timeout($this->config(), ['timeout' => 0]));
+        self::assertNull(ja_query_timeout($this->config(), ['timeout' => -1]));
+        self::assertNull(ja_query_timeout($this->config(), ['timeout' => 'soon']));
+        self::assertSame(5, ja_query_timeout($this->config(), ['timeout' => '5']));
     }
 
     public function testQueryWithTimeoutStillRuns(): void
@@ -1867,8 +1866,8 @@ final class V3Test extends TestCase
         // sqlite enforces nothing (documented), so a configured limit must
         // not change the answer.
         $config = $this->config();
-        $config['v3']['queries']['getUser']['timeout'] = 30;
-        [$status, $body, , $extra] = ja_handle_query_v3($config, 'GET', ['name' => 'getUser', 'params' => '{"id":2}'], null, null, null, 'php-timeout-1');
+        $config['queries']['getUser']['timeout'] = 30;
+        [$status, $body, , $extra] = ja_handle_query($config, 'GET', ['name' => 'getUser', 'params' => '{"id":2}'], null, null, null, 'php-timeout-1');
         self::assertSame(200, $status);
         self::assertSame('bob', $body['data'][0]['name']);
         self::assertSame('php-timeout-1', $extra['X-Request-Id']);
@@ -1877,13 +1876,13 @@ final class V3Test extends TestCase
     public function testRequestIdEchoAndGeneration(): void
     {
         $config = $this->config();
-        [, , , $extra] = ja_handle_query_v3($config, 'GET', ['name' => 'getUser', 'params' => '{"id":2}'], null, null, null, 'valid.id_1-2');
+        [, , , $extra] = ja_handle_query($config, 'GET', ['name' => 'getUser', 'params' => '{"id":2}'], null, null, null, 'valid.id_1-2');
         self::assertSame('valid.id_1-2', $extra['X-Request-Id']);
 
-        [, , , $extra] = ja_handle_query_v3($config, 'GET', ['name' => 'getUser', 'params' => '{"id":2}'], null, null, null, 'has spaces!');
+        [, , , $extra] = ja_handle_query($config, 'GET', ['name' => 'getUser', 'params' => '{"id":2}'], null, null, null, 'has spaces!');
         self::assertMatchesRegularExpression('/^[0-9a-f]{32}$/', $extra['X-Request-Id']);
 
-        [, , , $extra] = ja_handle_query_v3($config, 'GET', ['name' => 'getUser', 'params' => '{"id":2}']);
+        [, , , $extra] = ja_handle_query($config, 'GET', ['name' => 'getUser', 'params' => '{"id":2}']);
         self::assertMatchesRegularExpression('/^[0-9a-f]{32}$/', $extra['X-Request-Id']);
     }
 
@@ -1895,7 +1894,7 @@ final class V3Test extends TestCase
             $seen = $context['request_id'] ?? null;
             return true;
         }];
-        ja_handle_query_v3($config, 'GET', ['name' => 'getUser', 'params' => '{"id":2}'], null, null, null, 'hook-ctx-1');
+        ja_handle_query($config, 'GET', ['name' => 'getUser', 'params' => '{"id":2}'], null, null, null, 'hook-ctx-1');
         self::assertSame('hook-ctx-1', $seen);
     }
 }
@@ -1908,7 +1907,7 @@ final class V3Test extends TestCase
  * it and needs no test seam. (Transaction boundaries are asserted by the
  * JSP and .NET suites, not here.)
  */
-final class JaV3TestRecordingStatement extends PDOStatement
+final class JaQueryTestRecordingStatement extends PDOStatement
 {
     /** @var list<string> */
     public static array $executedSql = [];
