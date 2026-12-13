@@ -64,9 +64,7 @@ lines.push(
 lines.push("' Do not edit by hand: regenerate it (see conformance/README.md).");
 lines.push('');
 lines.push('Function JaConfig()');
-lines.push(
-  '    Dim cfg, auth, paging, filters, uploads, folders, types',
-);
+lines.push('    Dim cfg, auth, paging, filters, uploads, folders, types');
 lines.push('    Dim connections, queries');
 lines.push('    Set cfg = Server.CreateObject("Scripting.Dictionary")');
 lines.push('    cfg.Add "debug", False');
