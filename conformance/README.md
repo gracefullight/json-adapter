@@ -1,7 +1,7 @@
 # Shared conformance suite
 
 One language-neutral fixture and one JSON file per case describe the whole
-contract (docs/backend-contract.md Part B). The suite holds 147 cases. Every adapter — PHP,
+contract (docs/backend-contract.md Part B). The suite holds 148 cases. Every adapter — PHP,
 .NET, JSP today, Classic ASP on IIS Express — runs the same
 cases, so behaviour drift between adapters is caught by the suite rather
 than noticed by a person.
@@ -339,10 +339,43 @@ JSON for cases 90–97 and inserts the tracking rows (with the row's
 `created_at`, else now) and creates the seeded files. Neither page must
 ever be deployed on a real site.
 
-With SQL Server LocalDB instead, keep the generator's `offset_fetch`
-dialect, point the connection strings at the LocalDB database, and have
-the reset page execute `conformance/test/conformance-schema-sqlserver.sql`
-— that is the separate SQL Server CI run, not this script's SQLite path.
+With SQL Server Express instead, keep the generator's `offset_fetch`
+dialect, point the connection strings at `localhost\SQLEXPRESS`, and
+have the reset page execute
+`conformance/test/conformance-schema-sqlserver.sql` — that is the
+separate SQL Server CI run (`asp-sqlserver-conformance` job, below),
+not this script's SQLite path. `run-asp-conformance.ps1` carries that
+mode as `-SqlServer`, and `run-asp-conformance-sqlserver.ps1` is its
+entry point: it installs SQLEXPRESS when nothing answers, creates the
+`ja_conf_main` / `ja_conf_other` databases, runs the same script in
+`-SqlServer` mode, then drives one inline `jaSlowProbe` query (declared
+only in the deployed config, never in the shared manifest) whose slow
+recursive-CTE statement must be stopped by its 1-second `timeout` and
+answer `504 timeout` (contract B.3.1) — the real time-limit check the
+SQLite driver cannot exercise (see below). The windows-2022 image
+ships no usable engine (its Visual Studio 2022 LocalDB Runtime carries
+`SqlLocalDB.exe` and LocalDB binaries but no LocalDB registry keys, so
+`(localdb)\` connections are refused), so when SQLEXPRESS does not
+answer the wrapper installs it from a pinned, SHA-256-verified source
+— `SQLEXPR_x64_ENU.exe` 16.0.1000.6, a silent named-instance install.
+On a developer machine with SQLEXPRESS already installed that step is
+skipped.
+
+### Running the SQL Server suite in CI
+
+The `asp-sqlserver-conformance` job in `.github/workflows/ci.yml` runs
+the same 148 cases against IIS Express + SQL Server Express through
+SQLOLEDB (`conformance/asp-site/run-asp-conformance-sqlserver.ps1`,
+which delegates the scratch-site build to `run-asp-conformance.ps1
+-SqlServer`): the generated config keeps the `offset_fetch` paging
+dialect, both connections point at `localhost\SQLEXPRESS` databases
+`ja_conf_main` / `ja_conf_other` (created by the wrapper before the
+run), and the reset page executes
+`conformance/test/conformance-schema-sqlserver.sql` on both. The job
+then asserts the real time limit above. The runner image provides
+IIS Express, Node.js and SQLOLEDB but no usable engine, so the wrapper
+installs SQLEXPRESS from the pinned installer before the suite runs;
+`timeout-minutes: 25` bounds the job.
 
 The first run of the old manual procedure (2025 / 2026-12-12) found and
 fixed the adapter bugs recorded in `CHANGELOG.md` under "3.2.0"; the
@@ -373,9 +406,12 @@ the extra row and always Closes it, and `JaMaxRowsValue` in the
 configuration check). The request-id and time-limit cases (131–137) run the same way; a real
 time limit cannot be exercised through the ch-werner SQLite ODBC driver
 (it accepts `CommandTimeout` but does not enforce it — verified by hand
-with a 13-second recursive-CTE statement under a 1-second limit), so the
-timeout path stays pinned by each adapter's own tests and
-`scripts/check-asp.py` (the SQL Server run exercises a real limit).
+with a 13-second recursive-CTE statement under a 1-second limit), so on
+this SQLite run the timeout path stays pinned by each adapter's own
+tests and `scripts/check-asp.py`. The SQL Server run
+(`asp-sqlserver-conformance`, above) exercises a real limit: its
+`jaSlowProbe` check asserts a statement stopped by `CommandTimeout`
+answers `504 timeout`.
 
 ## Adding a case
 

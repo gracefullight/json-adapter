@@ -4027,8 +4027,11 @@ Function JaExecuteKeyset(conn, sql, fragment, paramBindings, filterValues, colum
     Dim limitIndex
     limitIndex = CLng(extra("__count"))
     If dialect = "offset_fetch" Then
+        ' The keyset columns define the order, and SQL Server rejects an
+        ' ORDER BY inside the derived table (error 1033), so the inner
+        ' top-level ORDER BY tail goes before wrapping.
         ' OFFSET 0 ROWS FETCH NEXT ? ROWS ONLY carries the size only.
-        pageSql = "SELECT * FROM (" & sql & ") AS ja_page" & condition & " ORDER BY " & orderBy & " OFFSET 0 ROWS FETCH NEXT ? ROWS ONLY"
+        pageSql = "SELECT * FROM (" & JaStripOrderByForDerived(sql) & ") AS ja_page" & condition & " ORDER BY " & orderBy & " OFFSET 0 ROWS FETCH NEXT ? ROWS ONLY"
     Else
         pageSql = "SELECT * FROM (" & sql & ") AS ja_page" & condition & " ORDER BY " & orderBy & " LIMIT ?"
     End If
@@ -4765,6 +4768,94 @@ Const JA_ADACT_REPEATABLE_READ = 65536
 ' back on every path. With total=false: no COUNT runs, size + 1 rows are
 ' fetched, at most size returned, and the envelope is
 ' { page, size, hasMore } with no total field.
+' SQL Server rejects ORDER BY inside a derived table unless TOP, OFFSET
+' or FOR XML is also present (error 1033). For the offset_fetch paging
+' dialect JaTopLevelOrderByPos finds the last top-level ORDER BY, so
+' JaExecutePaged can keep the author's ORDER BY on the page query itself
+' (OFFSET/FETCH appended, no derived table) and strip only the COUNT's
+' copy, where the order does not matter; JaExecuteKeyset strips the inner
+' tail before wrapping, because there the keyset columns define the
+' order. With no top-level ORDER BY the offset_fetch page query keeps
+' the ORDER BY (SELECT NULL) wrap. Every other dialect keeps its SQL
+' exactly.
+'
+' The 1-based position of the last top-level ORDER BY in sqlText, or 0
+' when there is none: one scan tracking parenthesis depth and
+' single-quoted string literals ('' is an escaped quote), matching
+' ORDER, then whitespace (space, tab, CR, LF), then BY as whole words,
+' case-insensitively, at depth 0 and outside any literal.
+Function JaTopLevelOrderByPos(sqlText)
+    Dim s, n, i, depth, inLiteral, ch
+    s = CStr(sqlText)
+    n = Len(s)
+    JaTopLevelOrderByPos = 0
+    depth = 0
+    inLiteral = False
+    i = 1
+    Do While i <= n
+        ch = Mid(s, i, 1)
+        If inLiteral Then
+            If ch = "'" Then
+                If i < n And Mid(s, i + 1, 1) = "'" Then
+                    i = i + 1
+                Else
+                    inLiteral = False
+                End If
+            End If
+        ElseIf ch = "'" Then
+            inLiteral = True
+        ElseIf ch = "(" Then
+            depth = depth + 1
+        ElseIf ch = ")" Then
+            If depth > 0 Then depth = depth - 1
+        ElseIf depth = 0 And (ch = "O" Or ch = "o") Then
+            If JaOrderByAt(s, n, i) Then JaTopLevelOrderByPos = i
+        End If
+        i = i + 1
+    Loop
+End Function
+
+' True when ORDER <whitespace> BY starts at pos (1-based) as whole words:
+' the character before ORDER and after BY (when present) is no name
+' character, and the whitespace between the keywords is space, tab, CR
+' or LF (any positive run).
+Function JaOrderByAt(s, n, pos)
+    Dim j, ch
+    JaOrderByAt = False
+    If pos > 1 Then
+        If JaIsNameChar(Mid(s, pos - 1, 1)) Then Exit Function
+    End If
+    If pos + 4 > n Then Exit Function
+    If UCase(Mid(s, pos, 5)) <> "ORDER" Then Exit Function
+    j = pos + 5
+    If j > n Then Exit Function
+    ch = Mid(s, j, 1)
+    If Not (ch = " " Or ch = vbTab Or ch = vbCr Or ch = vbLf) Then Exit Function
+    Do While j <= n
+        ch = Mid(s, j, 1)
+        If ch = " " Or ch = vbTab Or ch = vbCr Or ch = vbLf Then
+            j = j + 1
+        Else
+            Exit Do
+        End If
+    Loop
+    If j + 1 > n Then Exit Function
+    If UCase(Mid(s, j, 2)) <> "BY" Then Exit Function
+    If j + 2 <= n Then
+        If JaIsNameChar(Mid(s, j + 2, 1)) Then Exit Function
+    End If
+    JaOrderByAt = True
+End Function
+
+' sqlText without its top-level ORDER BY tail (JaTopLevelOrderByPos),
+' rstripped; unchanged when it has none.
+Function JaStripOrderByForDerived(sqlText)
+    Dim pos
+    JaStripOrderByForDerived = CStr(sqlText)
+    pos = JaTopLevelOrderByPos(sqlText)
+    If pos > 0 Then JaStripOrderByForDerived = RTrim(Left(CStr(sqlText), pos - 1))
+End Function
+
 Function JaExecutePaged(conn, sql, fragment, paramBindings, filterValues, pageNum, pageSize, wantTotal, config, timeoutSeconds)
     Dim res, countSql, cmdCount, rsCount, total, dialect
     Dim cmdPage, rsPage, rows, body, pageObj, offset, fv, extra, pagingExtra, pageSql
@@ -4819,8 +4910,19 @@ Function JaExecutePaged(conn, sql, fragment, paramBindings, filterValues, pageNu
         fetchSize = pageSize + 1
     End If
 
+    ' The offset_fetch COUNT wraps the statement, so its top-level
+    ' ORDER BY tail goes (a count does not need it; error 1033 otherwise).
+    ' The page query below keeps the author's ORDER BY when there is one.
+    Dim innerSql, orderByPos
+    innerSql = CStr(sql)
+    orderByPos = 0
+    If dialect = "offset_fetch" Then
+        orderByPos = JaTopLevelOrderByPos(innerSql)
+        innerSql = JaStripOrderByForDerived(innerSql)
+    End If
+
     If wantTotal Then
-        countSql = "SELECT COUNT(*) FROM (" & sql & ") AS ja_count"
+        countSql = "SELECT COUNT(*) FROM (" & innerSql & ") AS ja_count"
         Set extra = Server.CreateObject("Scripting.Dictionary")
         extra.Add "__count", 0
         ' The fragment marker inside the count template is replaced by the walk.
@@ -4869,9 +4971,17 @@ Function JaExecutePaged(conn, sql, fragment, paramBindings, filterValues, pageNu
     End If
 
     Set pagingExtra = Server.CreateObject("Scripting.Dictionary")
-    If dialect = "offset_fetch" Then
+    If dialect = "offset_fetch" And orderByPos > 0 Then
+        ' The author's ORDER BY decides the pages: OFFSET/FETCH appended
+        ' to the original statement, no derived table. The walk binds the
+        ' statement's own values first (the {filters} fragment included),
+        ' so the offset and size stay the last two extra values.
+        pageSql = CStr(sql) & " OFFSET ? ROWS FETCH NEXT ? ROWS ONLY"
+        pagingExtra.Add "0", offset
+        pagingExtra.Add "1", fetchSize
+    ElseIf dialect = "offset_fetch" Then
         ' OFFSET ? ROWS FETCH NEXT ? ROWS ONLY takes offset then size.
-        pageSql = "SELECT * FROM (" & sql & ") AS ja_page ORDER BY (SELECT NULL) OFFSET ? ROWS FETCH NEXT ? ROWS ONLY"
+        pageSql = "SELECT * FROM (" & innerSql & ") AS ja_page ORDER BY (SELECT NULL) OFFSET ? ROWS FETCH NEXT ? ROWS ONLY"
         pagingExtra.Add "0", offset
         pagingExtra.Add "1", fetchSize
     Else

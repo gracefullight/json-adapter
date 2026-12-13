@@ -222,7 +222,7 @@ jobs:
   # 0.99991, which conformance/asp-site/run-asp-conformance.ps1 downloads
   # pinned by SHA-256, verifies, and extracts (never runs its installer).
   # The script serves 127.0.0.1 only and returns the runner's exit code, so
-  # any of the 147 cases failing fails this job.
+  # any of the 148 cases failing fails this job.
   asp-conformance:
     runs-on: windows-2022
     steps:
@@ -246,4 +246,48 @@ jobs:
             ${{ runner.temp }}/ja-asp-conformance/logs/
             ${{ runner.temp }}/ja-asp-conformance/ja.log
             ${{ runner.temp }}/ja-asp-conformance/applicationhost.config
+          if-no-files-found: warn
+
+  # Classic ASP conformance on IIS Express + SQL Server Express — the
+  # SQL Server counterpart of asp-conformance above (same 148 cases
+  # through SQLOLEDB, the offset_fetch paging dialect and the SQL Server
+  # schema variant), plus one real-time-limit check: a statement stopped
+  # by its configured limit answers 504 timeout (contract B.3.1), which
+  # the SQLite ODBC driver cannot exercise (it accepts CommandTimeout
+  # but does not enforce it).
+  #
+  # The windows-2022 image ships no usable SQL Server engine (its
+  # Visual Studio 2022 LocalDB Runtime carries SqlLocalDB.exe and LocalDB
+  # binaries but no LocalDB registry keys, so (localdb)\ connections are
+  # refused), so run-asp-conformance-sqlserver.ps1 installs SQLEXPRESS
+  # from a pinned, SHA-256-verified source when absent: SQLEXPR_x64_ENU.exe
+  # 16.0.1000.6 (silent install, /IACCEPTSQLSERVERLICENSETERMS). It then
+  # creates ja_conf_main/ja_conf_other, runs the suite, and stops the
+  # service it started. timeout-minutes bounds the job so a hung install
+  # can never run for hours. Any of the 148 cases (or the timeout probe)
+  # failing fails this job.
+  asp-sqlserver-conformance:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Run the Classic ASP conformance suite on IIS Express + SQL Server Express
+        shell: powershell
+        run: |
+          $work = Join-Path $env:RUNNER_TEMP 'ja-asp-conformance-sqlserver'
+          & powershell.exe -ExecutionPolicy Bypass -File conformance/asp-site/run-asp-conformance-sqlserver.ps1 -WorkDir $work
+          $code = $LASTEXITCODE
+          $summary = Join-Path $work 'logs\run-http.log'
+          if (Test-Path $summary) { Get-Content $summary }
+          Write-Output "ASP SQL Server conformance exit code: $code"
+          if ($code -ne 0) { exit $code }
+      - name: Upload IIS Express and adapter logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: asp-sqlserver-conformance-logs
+          path: |
+            ${{ runner.temp }}/ja-asp-conformance-sqlserver/logs/
+            ${{ runner.temp }}/ja-asp-conformance-sqlserver/ja.log
+            ${{ runner.temp }}/ja-asp-conformance-sqlserver/applicationhost.config
           if-no-files-found: warn
