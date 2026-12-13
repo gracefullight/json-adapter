@@ -2,7 +2,7 @@
 .SYNOPSIS
   Runs the shared conformance suite (conformance/run-http.mjs) against the
   Classic ASP adapter on IIS Express, on SQLite through ODBC by default or
-  on SQL Server LocalDB with -SqlServer.
+  on SQL Server Express with -SqlServer.
 
 .DESCRIPTION
   Builds a scratch site under -WorkDir (default %TEMP%\ja-asp-conformance):
@@ -13,7 +13,7 @@
   seed-uploads templates (conformance/asp-site) with this run's paths
   substituted, registers the SQLite ODBC driver and the ja_main /
   ja_other user DSNs (SQLite mode) or points both connections at SQL
-  Server LocalDB (see -SqlServer below), creates empty ja_main.db /
+  Server Express (see -SqlServer below), creates empty ja_main.db /
   ja_other.db files (SQLite mode), starts IIS Express bound to
   127.0.0.1 only, polls the endpoint with real requests, runs the suite,
   stops IIS Express, and exits with the runner's exit code.
@@ -54,22 +54,18 @@
   downloaded installers to skip the download.
 
 .PARAMETER SqlServer
-  Run against SQL Server LocalDB instead of SQLite: the generated config
-  keeps the offset_fetch paging dialect, both connections use SQLOLEDB
-  against (localdb)\<LocalDbInstance> with databases ja_conf_main /
-  ja_conf_other (created by SQL Server on first connect; the reset page
-  runs conformance/test/conformance-schema-sqlserver.sql), and the SQLite
-  driver/DSN steps are skipped entirely. The LocalDB instance itself is
-  created/started/stopped by run-asp-conformance-sqlserver.ps1, the
-  entry point CI uses; this switch exists so that script reuses the
+  Run against SQL Server Express (SQLEXPRESS) instead of SQLite: the
+  generated config keeps the offset_fetch paging dialect, both
+  connections use SQLOLEDB against localhost\SQLEXPRESS with databases
+  ja_conf_main / ja_conf_other (created by the wrapper before the run;
+  the reset page runs conformance/test/conformance-schema-sqlserver.sql),
+  and the SQLite driver/DSN steps are skipped entirely. The SQLEXPRESS
+  engine itself is installed/started by run-asp-conformance-sqlserver.ps1,
+  the entry point CI uses; this switch exists so that script reuses the
   site build below instead of duplicating it. The deployed config also
   declares one inline probe query (jaSlowProbe, timeout: 1) for that
   script's real-time-limit check; the shared manifest never carries it,
   so the SQLite run and the other adapters never see it.
-
-.PARAMETER LocalDbInstance
-  LocalDB instance name for -SqlServer (default MSSQLLocalDB, the same
-  default as run-asp-conformance-sqlserver.ps1).
 
 .PARAMETER KeepSite
   Leave the built scratch site in place after the run (for debugging).
@@ -86,7 +82,6 @@ param(
     [string]$IisExpressExe,
     [string]$SqliteOdbcExe,
     [switch]$SqlServer,
-    [string]$LocalDbInstance = 'MSSQLLocalDB',
     [switch]$KeepSite
 )
 
@@ -259,15 +254,16 @@ $driverDir = Join-Path $workFull 'sqliteodbc'
 $dbMain = Join-Path $workFull 'site\ja_main.db'
 $dbOther = Join-Path $workFull 'site\ja_other.db'
 # -SqlServer mode (see the param help): same scratch-site build, but the
-# databases are LocalDB databases auto-created on first connect and the
-# reset page runs the SQL Server schema variant.
+# databases live on SQL Server Express (SQLEXPRESS, created by the
+# wrapper before the run) and the reset page runs the SQL Server schema
+# variant.
 $schemaPath = Join-Path $repoRoot 'conformance\test\conformance-schema.sql'
 $connMain = 'Provider=MSDASQL;DSN=ja_main;'
 $connOther = 'Provider=MSDASQL;DSN=ja_other;'
 if ($SqlServer) {
     $schemaPath = Join-Path $repoRoot 'conformance\test\conformance-schema-sqlserver.sql'
-    $connMain = "Provider=SQLOLEDB;Data Source=(localdb)\$LocalDbInstance;Initial Catalog=ja_conf_main;Integrated Security=SSPI;"
-    $connOther = "Provider=SQLOLEDB;Data Source=(localdb)\$LocalDbInstance;Initial Catalog=ja_conf_other;Integrated Security=SSPI;"
+    $connMain = 'Provider=SQLOLEDB;Data Source=localhost\SQLEXPRESS;Initial Catalog=ja_conf_main;Integrated Security=SSPI;'
+    $connOther = 'Provider=SQLOLEDB;Data Source=localhost\SQLEXPRESS;Initial Catalog=ja_conf_other;Integrated Security=SSPI;'
 }
 $iisLog = Join-Path $logDir 'iisexpress.log'
 $iisErrLog = Join-Path $logDir 'iisexpress.err.log'
@@ -283,7 +279,7 @@ try {
     $iisExe = Find-IisExpressExe -Explicit $IisExpressExe
     Write-Host "iisexpress: $iisExe"
     if ($SqlServer) {
-        Write-Host "database: SQL Server LocalDB ($LocalDbInstance), SQLOLEDB, schema $schemaPath"
+        Write-Host "database: SQL Server Express (localhost\SQLEXPRESS), SQLOLEDB, schema $schemaPath"
     } else {
         $sevenZip = Find-SevenZip
         Write-Host "7z: $sevenZip"
@@ -380,8 +376,8 @@ try {
 
     if (-not $SqlServer) {
         # SQLite databases are empty files the reset page seeds per case.
-        # SQL Server mode needs none: SQLOLEDB auto-creates ja_conf_main /
-        # ja_conf_other on the LocalDB instance at first connect.
+        # SQL Server mode needs none: the wrapper creates ja_conf_main /
+        # ja_conf_other on SQLEXPRESS before the run.
         foreach ($db in @($dbMain, $dbOther)) {
             if (Test-Path $db) { Remove-Item $db -Force }
             New-Item -ItemType File -Path $db -Force | Out-Null

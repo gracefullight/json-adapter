@@ -1,9 +1,9 @@
 <#
 .SYNOPSIS
   Runs the shared conformance suite (conformance/run-http.mjs) against the
-  Classic ASP adapter on IIS Express + SQL Server LocalDB, plus one
-  real-time-limit check (a statement stopped by its configured limit must
-  answer 504 timeout).
+  Classic ASP adapter on IIS Express + SQL Server Express (SQLEXPRESS),
+  plus one real-time-limit check (a statement stopped by its configured
+  limit must answer 504 timeout).
 
 .DESCRIPTION
   The SQL Server counterpart of run-asp-conformance.ps1 (which runs the same
@@ -11,45 +11,42 @@
   by invoking it in its -SqlServer mode: the generated config keeps the
   offset_fetch paging dialect (no "limit" rewrite), the reset page executes
   conformance/test/conformance-schema-sqlserver.sql, and both connections
-  point at SQL Server LocalDB through SQLOLEDB.
+  point at localhost\SQLEXPRESS through SQLOLEDB.
 
-  SQL Server comes from the runner image where it can: the GitHub
-  windows-2022 image's Visual Studio 2022 carries the LocalDB Runtime
-  component's SqlLocalDB.exe (Microsoft SQL Server\150\Tools\Binn,
-  15.0.4382.1) — but, verified by the inventory dump below, that copy
-  ships WITHOUT its engine binaries (no sqlservr.exe beside it, no
-  LocalDB registry keys), so its start spawns nothing and connections
-  are refused. When no engine is present this script therefore installs
-  one from a pinned, checksummed source: the SQL Server 2022 Express
-  bootstrapper (SQL2022-SSEI-Expr.exe 16.2607.0.1, SHA-256 pinned in
-  Invoke-ExpressInstall), a silent per-user LocalDB installation that
-  needs no administrator rights. With an engine present the install is
-  skipped. The script then creates/starts the MSSQLLocalDB instance,
-  probes a real SQLOLEDB connection, lets SQLOLEDB auto-create the
-  ja_conf_main / ja_conf_other databases on first connect, and stops
-  the instance afterwards. Instance startup is awaited with bounded
-  polls of real SqlLocalDB.exe and connection calls; no waiting
-  command is used anywhere.
+  The windows-2022 runner image ships no usable SQL Server engine: its
+  Visual Studio 2022 LocalDB Runtime carries SqlLocalDB.exe and LocalDB
+  engine binaries but no LocalDB registry keys, so (localdb)\ connections
+  are refused and instance starts spawn nothing (established by runs
+  2-15). This script therefore installs SQL Server 2022 Express as a
+  named instance (SQLEXPRESS) from a pinned, checksummed source when
+  SQLEXPRESS does not already answer: SQLEXPR_x64_ENU.exe 16.0.1000.6
+  (direct media URL and SHA-256 from the SSEI bootstrapper's embedded
+  manifest, verified before it runs), extracted with /q /x, then a silent
+  setup.exe install (/IACCEPTSQLSERVERLICENSETERMS). A runner whose
+  SQLEXPRESS already answers skips the install.
+
+  With the engine answering, the wrapper creates the ja_conf_main /
+  ja_conf_other databases, then delegates the suite build to
+  run-asp-conformance.ps1 -SqlServer. The reset page drops and recreates
+  every table before each case, so the databases need no cleanup. The
+  SQLEXPRESS service is stopped at the end only when this script's install
+  started it. Startup is awaited with bounded polls of real connections;
+  no waiting command is used anywhere.
 
   After the suite passes, one extra probe exercises a real time limit
   (contract B.3.1): a slow statement against a query configured with
   timeout: 1 must be stopped by CommandTimeout and answer 504 timeout.
-  The probe query is declared inline in the deployed config only (never in
-  the shared manifest, so the other adapters and the SQLite run are
+  The probe query is declared inline in the deployed config only (never
+  in the shared manifest, so the other adapters and the SQLite run are
   untouched) and is driven through a tiny Node script that asserts status
   504, code timeout and title Query timeout.
 
 .PARAMETER WorkDir
-  Scratch directory for the site, logs and (indirectly) the LocalDB files.
+  Scratch directory for the site, logs and downloads.
   Must be outside the repository.
 
 .PARAMETER Port
   TCP port for the 127.0.0.1 binding.
-
-.PARAMETER InstanceName
-  LocalDB instance name (default MSSQLLocalDB, the instance LocalDB
-  creates automatically on first connect; the pre-created instance the
-  runner image already carries, so no create is needed there).
 
 .PARAMETER KeepSite
   Leave the built scratch site in place after the run (for debugging).
@@ -62,17 +59,15 @@
 param(
     [string]$WorkDir = (Join-Path $env:TEMP 'ja-asp-conformance-sqlserver'),
     [int]$Port = 18081,
-    [string]$InstanceName = 'MSSQLLocalDB',
     [switch]$KeepSite
 )
 
 $ErrorActionPreference = 'Stop'
-# SqlLocalDB.exe writes its diagnostics to stderr and exits non-zero on
-# failure. Every SqlLocalDB.exe call below goes through Invoke-SqlLocalDb,
-# which runs it via Start-Process with stdout/stderr redirected to files:
-# PowerShell's own native-command error handling (Error records for stderr
-# lines under Stop, even piped through Out-String) otherwise aborts the
-# flow at the first non-zero probe and swallows the create/start output.
+# The instance name is fixed: SQLEXPRESS, the standard Express named
+# instance. The data source every connection below (and the deployed
+# config) uses is localhost\SQLEXPRESS.
+$script:InstanceName = 'SQLEXPRESS'
+$script:DataSource = 'localhost\SQLEXPRESS'
 
 function Get-RepoRoot {
     # conformance/asp-site/run-asp-conformance-sqlserver.ps1 -> repo root.
@@ -81,98 +76,30 @@ function Get-RepoRoot {
     return (Resolve-Path (Join-Path $here '..\..')).Path
 }
 
-function Find-SqlLocalDbExe {
-    # SqlLocalDB.exe ships with the LocalDB Runtime component of the Visual
-    # Studio install on the runner image. The component's layout is not part
-    # of its contract (observed: the LocalDB binaries under the versioned
-    # SQL Server folder), so search both Program Files roots recursively
-    # for the exe and prefer the LocalDB\Binn copies, newest versioned
-    # folder first; nothing is downloaded.
-    $roots = @(
-        (Join-Path $env:ProgramFiles 'Microsoft SQL Server'),
-        (Join-Path ${env:ProgramFiles(x86)} 'Microsoft SQL Server')
-    )
-    $all = @()
-    foreach ($root in $roots) {
-        if (-not (Test-Path $root)) { continue }
-        $all += Get-ChildItem $root -Recurse -Filter 'SqlLocalDB.exe' -ErrorAction SilentlyContinue |
-            Select-Object -ExpandProperty FullName
-    }
-    if ($all) {
-        $preferred = @($all | Where-Object { $_ -match 'LocalDB\\Binn' } | Sort-Object -Descending)
-        if ($preferred) { return $preferred[0] }
-        return (@($all | Sort-Object -Descending))[0]
-    }
-    # Visual Studio also ships database tooling under its own tree
-    # (Common7); look there before giving up, newest install first.
-    $vsRoots = Get-ChildItem (Join-Path $env:ProgramFiles 'Microsoft Visual Studio') -Directory -ErrorAction SilentlyContinue |
-        ForEach-Object { Get-ChildItem $_.FullName -Directory -ErrorAction SilentlyContinue } |
-        Sort-Object FullName -Descending
-    foreach ($vsRoot in $vsRoots) {
-        $found = Get-ChildItem $vsRoot.FullName -Recurse -Filter 'SqlLocalDB.exe' -ErrorAction SilentlyContinue |
-            Select-Object -First 1 -ExpandProperty FullName
-        if ($found) { return $found }
-    }
-    throw 'SqlLocalDB.exe not found. The windows-2022 runner image provides it through the Visual Studio 2022 LocalDB Runtime component (Microsoft.VisualStudio.Component.SQL.LocalDB.Runtime); on a developer machine install SQL Server LocalDB (Express) first.'
-}
-
-function Invoke-SqlLocalDb {
+function Test-SqlServerConnection {
     param(
-        [string]$Exe,
-        [string[]]$Arguments,
-        [switch]$AllowFailure
+        [string]$Database = 'master',
+        [int]$Attempts = 6,
+        [switch]$CreateDatabases
     )
-    # One SqlLocalDB.exe run with its output captured to files (see the
-    # header note). Returns @{ ExitCode; Output } with stdout+stderr
-    # combined; throws on a non-zero exit unless -AllowFailure.
-    $tmpDir = $script:SqlLocalDbOutDir
-    if (-not $tmpDir) {
-        $tmpDir = Join-Path $env:TEMP ('ja-sqllocaldb-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
-        New-Item -ItemType Directory -Force $tmpDir | Out-Null
-        $script:SqlLocalDbOutDir = $tmpDir
-    }
-    $outFile = Join-Path $tmpDir 'out.txt'
-    $errFile = Join-Path $tmpDir 'err.txt'
-    $quoted = @()
-    foreach ($arg in $Arguments) {
-        if ($arg -match '[\s"]') { $quoted += '"' + ($arg -replace '"', '\"') + '"' }
-        else { $quoted += $arg }
-    }
-    $proc = Start-Process -FilePath $Exe -ArgumentList ($quoted -join ' ') `
-        -RedirectStandardOutput $outFile -RedirectStandardError $errFile `
-        -NoNewWindow -PassThru -Wait
-    $output = ''
-    if (Test-Path $outFile) { $output += (Get-Content $outFile -Raw) }
-    if (Test-Path $errFile) { $output += (Get-Content $errFile -Raw) }
-    $result = @{ ExitCode = $proc.ExitCode; Output = $output.Trim() }
-    if ($result.ExitCode -ne 0 -and -not $AllowFailure) {
-        throw "SqlLocalDB.exe $($Arguments -join ' ') failed (exit $($result.ExitCode)): $output"
-    }
-    return $result
-}
-
-function Wait-ForLocalDbInstance {
-    param([string]$Exe, [string]$Name, [int]$Attempts = 30)
-    # Bounded poll of real SqlLocalDB.exe info calls (each call has the
-    # process's own bounded runtime); never a waiting command.
-    for ($i = 1; $i -le $Attempts; $i++) {
-        $res = Invoke-SqlLocalDb -Exe $Exe -Arguments @('info', $Name) -AllowFailure
-        if ($res.ExitCode -eq 0 -and $res.Output -match '(?m)^State:\s+Running') { return $true }
-    }
-    return $false
-}
-
-function Test-LocalDbConnection {
-    param([string]$InstanceName, [int]$Attempts = 6)
     # Bounded retry of real SQLOLEDB connections (each with its own
-    # connect timeout), never a waiting command. A successful connect
-    # also auto-creates the instance (MSSQLLocalDB) and the ja_conf_main
-    # database, and holds the engine up for the probe's duration.
-    $connStr = "Provider=SQLOLEDB;Data Source=(localdb)\$InstanceName;Initial Catalog=ja_conf_main;Integrated Security=SSPI;Connect Timeout=10;"
+    # connect timeout), never a waiting command. With -CreateDatabases
+    # the probe runs CREATE DATABASE for ja_conf_main / ja_conf_other
+    # (idempotent) before answering, so the suite's databases exist
+    # before IIS starts.
+    $connStr = "Provider=SQLOLEDB;Data Source=$script:DataSource;Initial Catalog=$Database;Integrated Security=SSPI;Connect Timeout=10;"
     for ($attempt = 1; $attempt -le $Attempts; $attempt++) {
         try {
             $conn = New-Object System.Data.OleDb.OleDbConnection($connStr)
             $conn.Open()
+            if ($CreateDatabases) {
+                foreach ($dbName in @('ja_conf_main', 'ja_conf_other')) {
+                    $cmd = $conn.CreateCommand()
+                    $cmd.CommandText = "IF DB_ID(N'$dbName') IS NULL CREATE DATABASE [$dbName];"
+                    $cmd.ExecuteNonQuery() | Out-Null
+                }
+                Write-Host "databases ja_conf_main/ja_conf_other ensured"
+            }
             $cmd = $conn.CreateCommand()
             $cmd.CommandText = 'SELECT @@VERSION'
             $versionText = [string]$cmd.ExecuteScalar()
@@ -186,11 +113,10 @@ function Test-LocalDbConnection {
     return $false
 }
 
-function Write-LocalDbDiagnostics {
+function Write-SqlServerDiagnostics {
     param([string]$Since)
-    # Recent SQL Server / LocalDB event-log entries: the only place a
-    # LocalDB engine that starts and dies explains itself (startup errors,
-    # service failures). Read-only and bounded.
+    # Recent SQL Server / setup event-log entries: where a failed engine
+    # start or install explains itself. Read-only and bounded.
     try {
         $events = Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = $Since; Level = 1, 2, 3 } -MaxEvents 40 -ErrorAction Stop
         foreach ($ev in $events) {
@@ -199,60 +125,39 @@ function Write-LocalDbDiagnostics {
             Write-Host "event [$($ev.TimeCreated)] provider=$($ev.ProviderName) id=$($ev.Id): $msg"
         }
     } catch {
-        Write-Host "LocalDB diagnostics: no Application events readable ($($_.Exception.Message))"
+        Write-Host "diagnostics: no Application events readable ($($_.Exception.Message))"
     }
     try {
-        $sqlLog = Join-Path $env:LOCALAPPDATA 'Microsoft\Microsoft SQL Server Local DB\Instances\MSSQLLocalDB\error.log'
+        $sqlLog = Join-Path $env:ProgramData 'Microsoft\Microsoft SQL Server\MSSQL16.SQLEXPRESS\MSSQL\Log\ERRORLOG'
+        if (-not (Test-Path $sqlLog)) {
+            $sqlLog = Join-Path $env:ProgramFiles 'Microsoft SQL Server\MSSQL16.SQLEXPRESS\MSSQL\Log\ERRORLOG'
+        }
         if (Test-Path $sqlLog) {
             Write-Host "--- tail of $sqlLog ---"
             Get-Content $sqlLog -Tail 60 | ForEach-Object { Write-Host $_ }
         } else {
-            Write-Host "LocalDB diagnostics: no error.log at $sqlLog"
+            Write-Host "diagnostics: no SQLEXPRESS ERRORLOG found"
         }
     } catch {
-        Write-Host "LocalDB diagnostics: error.log unreadable ($($_.Exception.Message))"
+        Write-Host "diagnostics: ERRORLOG unreadable ($($_.Exception.Message))"
     }
-}
-
-function Test-EnginePresent {
-    # True only when a LocalDB engine binary (sqlservr.exe) exists under
-    # the SQL Server roots at all. The runner image ships SqlLocalDB.exe
-    # alone (Tools\Binn, 2 files, no registry keys): its start spawns
-    # nothing and every connection is refused, which runs 2-11 proved.
-    # The engine-presence signal must NOT be narrowed to LocalDB paths:
-    # a named-instance Express engine (MSSQLSERVER\Binn\sqlservr.exe)
-    # also proves an engine exists, and such an engine makes an install
-    # unnecessary only after a connection probe against it — so this
-    # gate reports every sqlservr.exe found, and the caller decides.
-    $roots = @(
-        (Join-Path $env:ProgramFiles 'Microsoft SQL Server'),
-        (Join-Path ${env:ProgramFiles(x86)} 'Microsoft SQL Server')
-    )
-    foreach ($root in $roots) {
-        if (-not (Test-Path $root)) { continue }
-        $engines = @(Get-ChildItem $root -Recurse -Filter 'sqlservr.exe' -ErrorAction SilentlyContinue |
-            Select-Object -ExpandProperty FullName)
-        foreach ($enginePath in $engines) {
-            $engineItem = Get-Item $enginePath -ErrorAction SilentlyContinue
-            $engineVer = if ($engineItem) { $engineItem.VersionInfo.FileVersion } else { '?' }
-            Write-Host "engine binary present: $enginePath version=$engineVer"
-        }
-        if ($engines) { return $true }
+    try {
+        Get-Service -Name 'MSSQL$SQLEXPRESS' -ErrorAction Stop |
+            ForEach-Object { Write-Host "service $($_.Name): $($_.Status) (start type $($_.StartType))" }
+    } catch {
+        Write-Host "diagnostics: MSSQL`$SQLEXPRESS service not found ($($_.Exception.Message))"
     }
-    return $false
 }
 
 function Invoke-ExpressInstall {
     param([string]$WorkDir)
     # The pinned, checksummed full SQL Server 2022 Express installer
-    # (SQLEXPR_x64_ENU.exe, the media the SSEI bootstrapper downloads;
-    # direct URL and SHA-256 below, verified before it runs): download
-    # once, extract with /x, then a silent per-user LocalDB installation
-    # via the extracted setup.exe, which accepts the full switch set
-    # the SSEI bootstrapper rejected (run 27). This is the fallback for
-    # runners whose image carries LocalDB binaries without registry
-    # keys; the install is per-user (no administrator rights),
-    # registers the engine keys, and needs no reboot.
+    # (SQLEXPR_x64_ENU.exe 16.0.1000.6, the media the SSEI bootstrapper
+    # downloads; direct URL and SHA-256 from its embedded manifest,
+    # verified before it runs): download once, extract with /q /x, then
+    # a silent SQLEXPRESS installation via the extracted setup.exe,
+    # which accepts the full switch set the SSEI bootstrapper rejected
+    # (run 27).
     $bootUrl = 'https://download.microsoft.com/download/3/8/d/38de7036-2433-4207-8eae-06e247e17b25/SQLEXPR_x64_ENU.exe'
     $bootSha = '2E61C8BBDE6021F9026C54AD9DB4BBB1227E68761D4C00A6A50A2C70FE7AFE05'
     $downloadDir = Join-Path $WorkDir 'downloads'
@@ -270,13 +175,14 @@ function Invoke-ExpressInstall {
         Write-Host "downloaded and verified SQLEXPR_x64_ENU.exe sha256=$actual"
     }
 
-    # /x:<dir> extracts the self-extracting installer without installing.
+    # /q /x:<dir> extracts the self-extracting installer without any
+    # dialog (a bare /x hung run 29 headless).
     $extractDir = Join-Path $downloadDir 'SQLEXPR-extracted'
     New-Item -ItemType Directory -Force $extractDir | Out-Null
     $setupExe = Join-Path $extractDir 'setup.exe'
     if (-not (Test-Path $setupExe)) {
-        Write-Host "extracting SQLEXPR_x64_ENU.exe to $extractDir (/x)..."
-        $extractProc = Start-Process -FilePath $bootExe -ArgumentList ('/x:"' + $extractDir + '"') -NoNewWindow -PassThru -Wait
+        Write-Host "extracting SQLEXPR_x64_ENU.exe to $extractDir (/q /x)..."
+        $extractProc = Start-Process -FilePath $bootExe -ArgumentList ('/q /x:"' + $extractDir + '"') -NoNewWindow -PassThru -Wait
         Write-Host "extract exit: $($extractProc.ExitCode)"
         if (-not (Test-Path $setupExe)) {
             $foundSetup = Get-ChildItem $extractDir -Recurse -Filter 'setup.exe' -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
@@ -286,12 +192,16 @@ function Invoke-ExpressInstall {
     }
     Write-Host "setup.exe: $setupExe sha256=$((Get-FileHash $setupExe -Algorithm SHA256).Hash)"
 
+    # A named-instance Express engine. /IACCEPTSQLSERVERLICENSETERMS is
+    # required for a silent install; /UPDATEENABLED=0 keeps it offline
+    # (no update download); TCP is enabled so localhost\SQLEXPRESS
+    # resolves by name as well as by pipe.
     $installLogDir = Join-Path $downloadDir 'install-logs'
     New-Item -ItemType Directory -Force $installLogDir | Out-Null
-    $setupArgs = '/Q /ACTION=Install /FEATURES=SQLEngine /INSTANCENAME=MSSQLLocalDB ' +
-        '/SQLSVCACCOUNT="NT AUTHORITY\NETWORK SERVICE" /SQLSYSADMINACCOUNTS="BUILTIN\Administrators" ' +
-        '/TCPENABLED=0 /SUPPRESSREBOOT /LOGPATH="' + $installLogDir + '"'
-    Write-Host "installing SQL Server Express LocalDB (silent): $setupExe $setupArgs"
+    $setupArgs = '/Q /IACCEPTSQLSERVERLICENSETERMS /ACTION=Install /FEATURES=SQLEngine /INSTANCENAME=SQLEXPRESS ' +
+        '/SQLSVCACCOUNT="NT AUTHORITY\SYSTEM" /SQLSYSADMINACCOUNTS="BUILTIN\Administrators" ' +
+        '/TCPENABLED=1 /UPDATEENABLED=0 /SUPPRESSREBOOT'
+    Write-Host "installing SQL Server Express SQLEXPRESS (silent): $setupExe $setupArgs"
     $installOutFile = Join-Path $downloadDir 'express-install.out.txt'
     $installErrFile = Join-Path $downloadDir 'express-install.err.txt'
     $installProc = Start-Process -FilePath $setupExe -ArgumentList $setupArgs `
@@ -306,41 +216,9 @@ function Invoke-ExpressInstall {
     }
     Get-ChildItem $installLogDir -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  install log: $($_.FullName) ($($_.Length) bytes)" }
     if ($installProc.ExitCode -ne 0) {
-        throw "Express install failed (exit $($installProc.ExitCode)); logs under $installLogDir and the setup output above"
+        throw "Express SQLEXPRESS install failed (exit $($installProc.ExitCode)); logs under $installLogDir and the setup output above"
     }
-    Write-Host "Express installed."
-}
-
-function Write-LocalDbInventory {
-    # What this runner actually has: every SqlLocalDB.exe copy with its
-    # file version, the LocalDB registry keys, and whether the instance
-    # folder exists. A SqlLocalDB.exe without its engine binaries (the
-    # Tools-only layout) starts nothing, and this dump says so in one run.
-    $copies = Get-ChildItem (Join-Path $env:ProgramFiles 'Microsoft SQL Server') -Recurse -Filter 'SqlLocalDB.exe' -ErrorAction SilentlyContinue
-    foreach ($copy in $copies) {
-        $ver = $copy.VersionInfo.FileVersion
-        Write-Host "SqlLocalDB.exe copy: $($copy.FullName) version=$ver"
-        $siblings = (Get-ChildItem $copy.DirectoryName -ErrorAction SilentlyContinue | Measure-Object).Count
-        $engine = Join-Path $copy.DirectoryName 'sqlservr.exe'
-        Write-Host "  files in dir: $siblings; sqlservr.exe alongside: $(Test-Path $engine)"
-        Get-ChildItem $copy.DirectoryName -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "    dir file: $($_.Name) ($($_.Length) bytes)" }
-    }
-    foreach ($keyPath in @(
-        'HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server\Local DB\v15.0',
-        'HKCU:\Software\Microsoft\Microsoft SQL Server\Local DB\v15.0\Instances\MSSQLLocalDB'
-    )) {
-        if (Test-Path $keyPath) {
-            Write-Host "registry key exists: $keyPath"
-            Get-ItemProperty $keyPath -ErrorAction SilentlyContinue | Out-String | Write-Host
-        } else {
-            Write-Host "registry key missing: $keyPath"
-        }
-    }
-    $instanceDir = Join-Path $env:LOCALAPPDATA 'Microsoft\Microsoft SQL Server Local DB\Instances\MSSQLLocalDB'
-    Write-Host "instance dir $instanceDir exists: $(Test-Path $instanceDir)"
-    if (Test-Path $instanceDir) {
-        Get-ChildItem $instanceDir -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  instance file: $($_.Name) ($($_.Length) bytes)" }
-    }
+    Write-Host "Express SQLEXPRESS installed."
 }
 
 function Assert-TimeoutProbe {
@@ -383,117 +261,32 @@ function Assert-TimeoutProbe {
 }
 
 $repoRoot = Get-RepoRoot
-$instanceCreated = $false
 $instanceStarted = $false
 $exitCode = 1
 try {
     Write-Host "repo: $repoRoot"
-    $sqlLocalDbExe = Find-SqlLocalDbExe
-    Write-Host "SqlLocalDB.exe: $sqlLocalDbExe"
-
-    # --- LocalDB instance: create (idempotent), start, await Running ---
-    # The create output follows Microsoft's documented pattern
-    # (SqlLocalDB.exe create <name> 15.0, then an explicit start); a bare
-    # create defaults the instance version, which can resolve to an
-    # engine the image lacks, so pin the major version the runner ships.
-    # Diagnostics up front (cheap real calls): which user/context the
-    # instance registry answers to, since LocalDB instances are per-user
-    # and a mismatch would strand the IIS worker on another registry.
+    Write-Host "data source: $script:DataSource"
     $runStart = (Get-Date).AddMinutes(-2)
-    $versionsRes = Invoke-SqlLocalDb -Exe $sqlLocalDbExe -Arguments @('versions') -AllowFailure
-    Write-Host "SqlLocalDB versions (exit $($versionsRes.ExitCode)):`n$($versionsRes.Output)"
-    $instancesRes = Invoke-SqlLocalDb -Exe $sqlLocalDbExe -Arguments @('info') -AllowFailure
-    Write-Host "SqlLocalDB instances (exit $($instancesRes.ExitCode)):`n$($instancesRes.Output)"
     Write-Host "whoami: $((& whoami 2>&1 | Out-String).Trim()) USERPROFILE=$env:USERPROFILE"
-    Write-LocalDbInventory
 
-    # Probe the engine before anything else. The image's LocalDB binaries
-    # exist but its registry keys do not (inventory above), so SQLOLEDB
-    # cannot resolve the instance and every connection is refused. The
-    # pinned Express install registers the keys (and lays down the 16.x
-    # tools); run it before the first probe whenever no connection has
-    # succeeded yet. A runner whose LocalDB already answers skips it:
-    # the early probe below is the test, so try it first and install
-    # only on failure.
-    if (-not (Test-LocalDbConnection -InstanceName $InstanceName -Attempts 3)) {
-        Write-Host "LocalDB not answering; installing pinned SQL Server 2022 Express (LocalDB) to register it"
+    # --- Engine: SQLEXPRESS must answer connections ---
+    # Probe first; only when nothing answers do we install. A runner
+    # whose SQLEXPRESS already responds skips the install entirely.
+    if (-not (Test-SqlServerConnection -Database master -Attempts 3)) {
+        Write-Host "SQLEXPRESS not answering; installing pinned SQL Server 2022 Express (SQLEXPRESS)"
         Invoke-ExpressInstall -WorkDir $WorkDir
-        if (-not (Test-EnginePresent)) {
-            throw "Express install completed but no sqlservr.exe appeared beside any SqlLocalDB.exe; see the install logs under $WorkDir\downloads"
-        }
-        # The install lays down its own SqlLocalDB.exe (160\Tools\Binn);
-        # use the newest copy from here on so info/start/delete talk to
-        # the installed engine's registry view.
-        $sqlLocalDbExe = Find-SqlLocalDbExe
-        Write-Host "LocalDB engine now present; SqlLocalDB.exe: $sqlLocalDbExe"
-    }
-
-    # Probe first, before any explicit start: connecting to an
-    # auto-create instance (MSSQLLocalDB) creates and starts it, and the
-    # engine stays up while clients are connected. On the runner image a
-    # bare SqlLocalDB.exe start was observed to spawn the engine and
-    # report Stopped seconds later (empty pipe name), so the connection
-    # is the reliable start signal; the info poll below only confirms.
-    if (Test-LocalDbConnection -InstanceName $InstanceName) {
-        $instanceStarted = $true
-        Write-Host "LocalDB instance $InstanceName answering connections"
-    } else {
-        Write-Host "SQLOLEDB probe failed before explicit start; falling through to create/start"
-        Write-LocalDbDiagnostics -Since $runStart
-    }
-
-    # Existence must be judged by the printed text, never the exit code:
-    # SqlLocalDB.exe info <name> exits 0 even for a missing instance
-    # (printing "doesn't exist!"), which is what stranded the earlier
-    # create branch. Instances are also per-user; the IIS Express worker
-    # runs as this same runner user by default (anonymous authentication
-    # with an empty userName inherits the process token), so the instance
-    # created here is the one the adapter connects to.
-    $infoRes = Invoke-SqlLocalDb -Exe $sqlLocalDbExe -Arguments @('info', $InstanceName) -AllowFailure
-    if ($infoRes.Output -match "doesn't exist") {
-        $createRes = Invoke-SqlLocalDb -Exe $sqlLocalDbExe -Arguments @('create', $InstanceName, '15.0') -AllowFailure
-        Write-Host "create LocalDB instance $InstanceName (exit $($createRes.ExitCode)):`n$($createRes.Output)"
-        if ($createRes.ExitCode -ne 0) {
-            throw "SqlLocalDB create failed (exit $($createRes.ExitCode)): $($createRes.Output)"
-        }
-        $instanceCreated = $true
-        $infoRes = Invoke-SqlLocalDb -Exe $sqlLocalDbExe -Arguments @('info', $InstanceName) -AllowFailure
-        if ($infoRes.Output -match "doesn't exist") {
-            $listRes = Invoke-SqlLocalDb -Exe $sqlLocalDbExe -Arguments @('info') -AllowFailure
-            throw "SqlLocalDB instance $InstanceName still invisible after create. Instance list (exit $($listRes.ExitCode)):`n$($listRes.Output)"
-        }
-    }
-    Write-Host "LocalDB instance $InstanceName info:`n$($infoRes.Output)"
-    if ($infoRes.Output -notmatch '(?m)^State:\s+Running') {
-        $startRes = Invoke-SqlLocalDb -Exe $sqlLocalDbExe -Arguments @('start', $InstanceName) -AllowFailure
-        if ($startRes.ExitCode -ne 0) {
-            # The recipe some images need before a first start: share the
-            # instance (SQLOLEDB then connects through the named pipe and
-            # auto-starts it), then start explicitly. Bounded real calls
-            # only; a still-failing start keeps the full output in the log.
-            Write-Host "start failed ($($startRes.ExitCode)): $($startRes.Output); retrying with an explicit share"
-            $shareRes = Invoke-SqlLocalDb -Exe $sqlLocalDbExe -Arguments @('share', $InstanceName, '(localdb)\', $InstanceName) -AllowFailure
-            Write-Host "share output (exit $($shareRes.ExitCode)): $($shareRes.Output)"
-            $startRes2 = Invoke-SqlLocalDb -Exe $sqlLocalDbExe -Arguments @('start', $InstanceName) -AllowFailure
-            if ($startRes2.ExitCode -ne 0) {
-                throw "LocalDB instance $InstanceName could not be started. First start: $($startRes.Output) | share: $($shareRes.Output) | second start: $($startRes2.Output)"
-            }
-            Write-Host "started LocalDB instance $InstanceName after share: $($startRes2.Output)"
+        if (-not (Test-SqlServerConnection -Database master -Attempts 30)) {
+            Write-SqlServerDiagnostics -Since $runStart
+            throw "SQLEXPRESS installed but does not answer connections after bounded retries; see diagnostics above."
         }
         $instanceStarted = $true
     }
-    if (-not (Wait-ForLocalDbInstance -Exe $sqlLocalDbExe -Name $InstanceName)) {
-        $lastInfo = Invoke-SqlLocalDb -Exe $sqlLocalDbExe -Arguments @('info', $InstanceName) -AllowFailure
-        throw "LocalDB instance $InstanceName did not reach Running after polling SqlLocalDB.exe info. Last info (exit $($lastInfo.ExitCode)):`n$($lastInfo.Output)"
-    }
-    Write-Host "LocalDB instance $InstanceName running"
+    Write-Host "SQLEXPRESS answering connections"
 
-    # --- Final confirmation: the instance must actually answer ---
-    # (The early probe above may already have succeeded; this re-check
-    # covers the create/start path and keeps one gate before the suite.)
-    if (-not (Test-LocalDbConnection -InstanceName $InstanceName)) {
-        Write-LocalDbDiagnostics -Since $runStart
-        throw "LocalDB instance $InstanceName reports Running but SQLOLEDB cannot connect after bounded retries."
+    # --- Databases: create ja_conf_main / ja_conf_other if absent ---
+    if (-not (Test-SqlServerConnection -Database master -Attempts 6 -CreateDatabases)) {
+        Write-SqlServerDiagnostics -Since $runStart
+        throw "SQLEXPRESS answers but ja_conf_main/ja_conf_other could not be ensured; see diagnostics above."
     }
 
     # --- The suite (SQLite script in -SqlServer mode) ---
@@ -501,8 +294,7 @@ try {
     if (-not $runnerScript) { $runnerScript = Join-Path $repoRoot 'conformance\asp-site\run-asp-conformance.ps1' }
     $innerArgs = @(
         '-ExecutionPolicy', 'Bypass', '-File', $runnerScript,
-        '-WorkDir', $WorkDir, '-Port', [string]$Port, '-SqlServer',
-        '-LocalDbInstance', $InstanceName
+        '-WorkDir', $WorkDir, '-Port', [string]$Port, '-SqlServer'
     )
     if ($KeepSite) { $innerArgs += '-KeepSite' }
     Write-Host "running: powershell.exe $($innerArgs -join ' ')"
@@ -520,22 +312,18 @@ try {
     Write-Host "run-asp-conformance-sqlserver.ps1 failed: $($_.Exception.Message)"
     $exitCode = 1
 } finally {
-    # Stop the instance we started; delete one only when we created it
-    # (the default MSSQLLocalDB instance is the image's own and stays).
-    # The suite's databases (ja_conf_main / ja_conf_other) persist in the
-    # instance across runs by design: the reset page drops and recreates
-    # every table before each case, exactly as the SQLite run recreates
-    # its database files, so no per-run database cleanup is needed.
+    # Stop the SQLEXPRESS service only when this script's install
+    # started it; a pre-existing service is left as found. The suite's
+    # databases persist in the instance by design: the reset page drops
+    # and recreates every table before each case, exactly as the SQLite
+    # run recreates its database files.
     try {
         if ($instanceStarted) {
-            Invoke-SqlLocalDb -Exe $sqlLocalDbExe -Arguments @('stop', $InstanceName) -AllowFailure | Out-Null
-            Write-Host "stopped LocalDB instance $InstanceName"
-        }
-        if ($instanceCreated) {
-            # A shared instance must be unshared before it can be deleted.
-            Invoke-SqlLocalDb -Exe $sqlLocalDbExe -Arguments @('unshare', $InstanceName) -AllowFailure | Out-Null
-            Invoke-SqlLocalDb -Exe $sqlLocalDbExe -Arguments @('delete', $InstanceName) -AllowFailure | Out-Null
-            Write-Host "deleted LocalDB instance $InstanceName"
+            $svc = Get-Service -Name 'MSSQL$SQLEXPRESS' -ErrorAction SilentlyContinue
+            if ($svc -and $svc.Status -eq 'Running') {
+                Stop-Service -Name 'MSSQL$SQLEXPRESS' -Force -ErrorAction SilentlyContinue
+                Write-Host "stopped service MSSQL`$SQLEXPRESS"
+            }
         }
     } catch { }
 }
