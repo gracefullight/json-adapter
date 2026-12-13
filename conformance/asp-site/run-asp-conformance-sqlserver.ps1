@@ -67,17 +67,33 @@ function Get-RepoRoot {
 
 function Find-SqlLocalDbExe {
     # SqlLocalDB.exe ships with the LocalDB Runtime component of the Visual
-    # Studio install on the runner image. Search the versioned SQL Server
-    # folders newest-first; there is nothing to download.
+    # Studio install on the runner image. The component's layout is not part
+    # of its contract (observed: the LocalDB binaries under the versioned
+    # SQL Server folder), so search both Program Files roots recursively
+    # for the exe and prefer the LocalDB\Binn copies, newest versioned
+    # folder first; nothing is downloaded.
     $roots = @(
         (Join-Path $env:ProgramFiles 'Microsoft SQL Server'),
         (Join-Path ${env:ProgramFiles(x86)} 'Microsoft SQL Server')
     )
+    $all = @()
     foreach ($root in $roots) {
         if (-not (Test-Path $root)) { continue }
-        $found = Get-ChildItem $root -Recurse -Filter 'SqlLocalDB.exe' -ErrorAction SilentlyContinue |
-            Where-Object { $_.FullName -match 'LocalDB\\Binn' } |
-            Sort-Object FullName -Descending |
+        $all += Get-ChildItem $root -Recurse -Filter 'SqlLocalDB.exe' -ErrorAction SilentlyContinue |
+            Select-Object -ExpandProperty FullName
+    }
+    if ($all) {
+        $preferred = @($all | Where-Object { $_ -match 'LocalDB\\Binn' } | Sort-Object -Descending)
+        if ($preferred) { return $preferred[0] }
+        return (@($all | Sort-Object -Descending))[0]
+    }
+    # Visual Studio also ships database tooling under its own tree
+    # (Common7); look there before giving up, newest install first.
+    $vsRoots = Get-ChildItem (Join-Path $env:ProgramFiles 'Microsoft Visual Studio') -Directory -ErrorAction SilentlyContinue |
+        ForEach-Object { Get-ChildItem $_.FullName -Directory -ErrorAction SilentlyContinue } |
+        Sort-Object FullName -Descending
+    foreach ($vsRoot in $vsRoots) {
+        $found = Get-ChildItem $vsRoot.FullName -Recurse -Filter 'SqlLocalDB.exe' -ErrorAction SilentlyContinue |
             Select-Object -First 1 -ExpandProperty FullName
         if ($found) { return $found }
     }
