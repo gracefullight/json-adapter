@@ -199,7 +199,8 @@ same way (find-and-replace is enough):
   unset means no cap; over the cap answers `400 too_many_rows`, title
   `Too many rows`), and `Dialect`
   (`limit` by default, or `offset_fetch` for SQL Server's
-  `OFFSET … FETCH NEXT`). Reads page only when `page` is present:
+  `OFFSET … FETCH NEXT`; on that dialect a query's own top-level
+  `ORDER BY` is kept on the page query itself — see Notes). Reads page only when `page` is present:
   `page`/`size` must be integers (`page < 1`, `size < 1` or a non-integer
   is `400`), `size` above `Paging.MaxSize` is clamped, a missing `size`
   uses `Paging.DefaultSize`, and `size` without `page` is ignored. A paged
@@ -386,6 +387,14 @@ problem details, version selection, and conformance against
   `SELECT * FROM (<query>) LIMIT :ja_limit OFFSET :ja_offset` — SQLite,
   PostgreSQL and MySQL accept it; SQL Server uses `Paging.Dialect:
   "offset_fetch"` for `OFFSET :ja_offset ROWS FETCH NEXT :ja_limit ROWS ONLY`.
+  SQL Server rejects `ORDER BY` inside a derived table (error 1033), so
+  on the `offset_fetch` dialect a query with its own top-level `ORDER BY`
+  is paged by appending `OFFSET/FETCH` to the original statement (the
+  author's order decides the pages); the COUNT wraps the statement with
+  that `ORDER BY` tail removed, a keyset read strips the inner tail
+  before wrapping (the keyset columns define the order there), and a
+  query without a top-level `ORDER BY` keeps the `ORDER BY (SELECT NULL)`
+  wrap. The `limit` dialect's SQL is unchanged.
 - `insertId` is read from the driver's well-known property
   (`LastInsertRowId` for SQLite, `LastInsertedId` for MySQL); providers
   without one report no `insertId`, as the contract allows. It is reported
