@@ -25,7 +25,7 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * Shared protocol v3 conformance suite (conformance/ at the repository root):
+ * Shared protocol conformance suite (conformance/ at the repository root):
  * one language-neutral fixture (conformance/fixture.json) and one JSON file
  * per case (conformance/cases/*.json), run here against the JSP adapter in
  * process, in the existing java CI job. The database is reseeded from the
@@ -42,7 +42,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * UploadServlet with the fixture's upload policy, stored into a per-case
  * scratch directory removed afterwards.
  */
-public class V3ConformanceTest {
+public class ConformanceTest {
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final Path ROOT = findRoot();
 
@@ -280,8 +280,7 @@ public class V3ConformanceTest {
                     text = value.asText();
                 }
                 if (sb.length() > 0) sb.append('&');
-                // Bracket keys (ja_param[]) go out unencoded, exactly as the
-                // existing v2 tests build them: the fake request's query
+                // Bracket keys go out unencoded, exactly as a client builds them: the fake request's query
                 // string is parsed before URL-decoding decode-then-split
                 // would see, and a real $.param client leaves [] literal too.
                 String encodedKey = key.contains("[")
@@ -333,7 +332,7 @@ public class V3ConformanceTest {
     private void seedCaseUploads(JsonNode kase, Path scratch) throws Exception {
         JsonNode rows = kase.get("seed_uploads");
         if (rows != null && rows.isArray() && !rows.isEmpty()) {
-            String url = "jdbc:h2:mem:v3conformance;DB_CLOSE_DELAY=-1";
+            String url = "jdbc:h2:mem:conformance;DB_CLOSE_DELAY=-1";
             try (Connection conn = DriverManager.getConnection(url, "sa", "");
                  java.sql.PreparedStatement stmt = conn.prepareStatement(
                          "INSERT INTO ja_uploads (path, claimed, created_at) VALUES (?, ?, ?)")) {
@@ -432,7 +431,7 @@ public class V3ConformanceTest {
                 cleaned.append(line).append("\n");
             }
         }
-        String url = "jdbc:h2:mem:v3conformance;DB_CLOSE_DELAY=-1";
+        String url = "jdbc:h2:mem:conformance;DB_CLOSE_DELAY=-1";
         try (Connection conn = DriverManager.getConnection(url, "sa", "");
              Statement st = conn.createStatement()) {
             for (String statement : cleaned.toString().split(";")) {
@@ -452,7 +451,7 @@ public class V3ConformanceTest {
         cfg.pagingMaxSize = fixture.path("paging").path("max_size").asInt(3);
         cfg.filtersMaxInValues = fixture.path("filters").path("max_in_values").asInt(3);
 
-        String url = "jdbc:h2:mem:v3conformance;DB_CLOSE_DELAY=-1";
+        String url = "jdbc:h2:mem:conformance;DB_CLOSE_DELAY=-1";
         // The shared manifest (contract B.3.2): the fixture's queries live
         // in conformance/manifest.json; the harness points the config at it
         // and loads it through the adapter's own queryManifest support, so
@@ -471,12 +470,6 @@ public class V3ConformanceTest {
             host.password = "";
             JsonNode table = connection.getValue().path("idempotency_table");
             host.idempotencyTable = table.isNull() || !table.isTextual() ? null : table.asText();
-            // v2 host queries mirror the v3 reads so the version case
-            // (03-version-2) answers through the legacy path.
-            AdapterConfig.QueryConfig v2User = new AdapterConfig.QueryConfig();
-            v2User.sql = "SELECT id, name, age, status FROM users WHERE id = ?";
-            v2User.filters.addAll(List.of("id", "name", "age", "status"));
-            host.queries.put("v2GetUser", v2User);
             cfg.hosts.put(connection.getKey(), host);
         }
 

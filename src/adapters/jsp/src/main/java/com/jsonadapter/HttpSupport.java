@@ -44,9 +44,8 @@ public final class HttpSupport {
     }
 
     /**
-     * Writes a v3 success response. When {@code requestId} is set it rides
-     * the X-Request-Id response header (contract B.8); the v2 writer never
-     * passes one, so v2 responses stay untouched.
+     * Writes a success response. When {@code requestId} is set it rides
+     * the X-Request-Id response header (contract B.8).
      */
     public static void writeJson(HttpServletResponse response, int status, Map<String, Object> body, String requestId) throws IOException {
         response.setStatus(status);
@@ -69,7 +68,7 @@ public final class HttpSupport {
         writeProblem(response, status, code, title, detail, step, null);
     }
 
-    /** A v3 problem response; {@code requestId} (contract B.8) rides the X-Request-Id header when set. */
+    /** A problem response; {@code requestId} (contract B.8) rides the X-Request-Id header when set. */
     public static void writeProblem(HttpServletResponse response, int status, String code, String title, String detail, Integer step, String requestId) throws IOException {
         response.setStatus(status);
         response.setContentType("application/problem+json; charset=utf-8");
@@ -104,22 +103,12 @@ public final class HttpSupport {
         return body;
     }
 
-    public static Map<String, Object> errorBody(AdapterConfig config, String message, String detail) {
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("code", 0);
-        body.put("message", message);
-        if (config != null && config.debug && detail != null && !detail.isBlank()) {
-            body.put("detail", detail);
-        }
-        return body;
-    }
-
     public static void log(AdapterConfig config, String message, String detail) {
         log(config, message, detail, null);
     }
 
     /**
-     * Logs with the v3 request id (contract B.8) when one is set, so a
+     * Logs with the request id (contract B.8) when one is set, so a
      * failed client request matches its server log lines by the id alone.
      */
     public static void log(AdapterConfig config, String message, String detail, String requestId) {
@@ -132,20 +121,19 @@ public final class HttpSupport {
     }
 
     /**
-     * Logs one v3 configuration problem (the configuration check,
+     * Logs one configuration problem (the configuration check,
      * docs/backend-contract.md Part B) at WARNING level: the problem is a
      * deployment mistake the site must see in the server log at startup,
      * alongside the other configuration diagnostics this adapter emits
      * through {@link #log}.
      */
     public static void logConfigProblem(AdapterConfig config, String problem) {
-        log(config, "v3 configuration problem", problem);
+        log(config, "configuration problem", problem);
     }
 
     /**
      * Reads the request body with a hard size cap. An oversized body raises
-     * the v2 refusal shape ("bad request" at the handled-refusal status); the
-     * v3 engine translates it onto the problem table.
+     * a bad-request problem.
      */
     public static byte[] readBody(HttpServletRequest request, long maxBytes) throws IOException {
         try (InputStream in = request.getInputStream()) {
@@ -159,7 +147,7 @@ public final class HttpSupport {
             while ((read = in.read(chunk)) != -1) {
                 total += read;
                 if (total > maxBytes) {
-                    throw new JaException("bad request", "request body exceeds " + maxBytes + " bytes");
+                    throw JaException.problem(400, "bad_request", "Bad request", "request body exceeds " + maxBytes + " bytes");
                 }
                 buffer.write(chunk, 0, read);
             }
@@ -168,37 +156,13 @@ public final class HttpSupport {
     }
 
     public static Map<String, Object> parseQueryPayload(HttpServletRequest request) throws IOException {
-        String method = request.getMethod().toUpperCase();
-        if ("GET".equals(method)) {
-            return parseQueryString(request.getQueryString());
-        }
-        String contentType = request.getContentType() == null ? "" : request.getContentType().toLowerCase();
-        if (contentType.contains("application/json")) {
-            byte[] bytes = readBody(request, MAX_BODY_BYTES);
-            if (bytes.length == 0) {
-                return new LinkedHashMap<>();
-            }
-            JsonNode node;
-            try {
-                node = MAPPER.readTree(bytes);
-            } catch (JsonProcessingException e) {
-                // The PHP reference answers the handled-refusal shape, not a
-                // 500, when the write body is not valid JSON.
-                throw new JaException("bad request", "request body is not a JSON object");
-            }
-            if (!node.isObject()) {
-                throw new JaException("bad request", "JSON body must be an object");
-            }
-            return toPlainMap((ObjectNode) node);
-        }
-        // Fallback for form-encoded bodies (capped like the JSON one).
-        return parseQueryString(new String(readBody(request, MAX_BODY_BYTES), StandardCharsets.UTF_8));
+        return parseQueryString(request.getQueryString());
     }
 
     public static Map<String, Object> parseQueryString(String queryString) {
-        Map<String, Object> root = new LinkedHashMap<>();
+        Map<String, Object> values = new LinkedHashMap<>();
         if (queryString == null || queryString.isBlank()) {
-            return root;
+            return values;
         }
         String[] pairs = queryString.split("&");
         for (String pair : pairs) {
@@ -210,137 +174,19 @@ public final class HttpSupport {
             String rawValue = eq >= 0 ? pair.substring(eq + 1) : "";
             String key = urlDecode(rawKey);
             String value = urlDecode(rawValue);
-            assignQueryValue(root, key, value);
-        }
-        return root;
-    }
-
-    @SuppressWarnings("unchecked")
-    private static void assignQueryValue(Map<String, Object> root, String key, String value) {
-        // Supports shapes like ja_param[]=1, ja_param[0][key]=v, ja_paging[page]=2, ja_filter[0][column]=age
-        List<String> parts = parseKeyParts(key);
-        if (parts.isEmpty()) {
-            return;
-        }
-        Object current = root;
-        for (int i = 0; i < parts.size(); i++) {
-            String part = parts.get(i);
-            boolean last = i == parts.size() - 1;
-            String next = last ? null : parts.get(i + 1);
-            boolean nextIndex = next != null && isIndexToken(next);
-
-            if (current instanceof Map) {
-                Map<String, Object> map = (Map<String, Object>) current;
-                if (last) {
-                    if ("".equals(part)) {
-                        // key[]=value => append
-                        // Represent as list under special "" is not expected; treat as scalar.
-                        map.put(part, value);
-                    } else {
-                        Object existing = map.get(part);
-                        if (existing instanceof List && "".equals(next)) {
-                            ((List<Object>) existing).add(value);
-                        } else {
-                            map.put(part, value);
-                        }
-                    }
-                } else if ("".equals(part)) {
-                    // Should not happen for top-level; ignore.
-                    return;
-                } else {
-                    Object existing = map.get(part);
-                    if (existing == null) {
-                        Object created = nextIndex ? new ArrayList<Object>() : new LinkedHashMap<String, Object>();
-                        // handle param[]=1 style where next is "" in list context
-                        if ("".equals(next)) {
-                            created = new ArrayList<Object>();
-                        }
-                        map.put(part, created);
-                        current = created;
-                    } else {
-                        current = existing;
-                    }
-                }
-            } else if (current instanceof List) {
-                List<Object> list = (List<Object>) current;
-                if ("".equals(part)) {
-                    if (last) {
-                        list.add(value);
-                        return;
-                    }
-                    Object created = "".equals(next) || nextIndex ? new ArrayList<Object>() : new LinkedHashMap<String, Object>();
-                    if ("".equals(next)) {
-                        // nested [] not expected
-                        created = value;
-                        list.add(created);
-                        return;
-                    }
-                    list.add(created);
-                    current = created;
-                } else if (isIndexToken(part)) {
-                    int index = Integer.parseInt(part);
-                    while (list.size() <= index) {
-                        list.add(null);
-                    }
-                    if (last) {
-                        list.set(index, value);
-                        return;
-                    }
-                    Object existing = list.get(index);
-                    if (existing == null) {
-                        Object created = "".equals(next) ? new ArrayList<Object>() : (nextIndex ? new ArrayList<Object>() : new LinkedHashMap<String, Object>());
-                        list.set(index, created);
-                        current = created;
-                    } else {
-                        current = existing;
-                    }
-                } else {
-                    // Mixed shape not expected; ignore.
-                    return;
-                }
+            Object existing = values.get(key);
+            if (existing == null) {
+                values.put(key, value);
+            } else if (existing instanceof List list) {
+                list.add(value);
             } else {
-                return;
+                List<Object> list = new ArrayList<>();
+                list.add(existing);
+                list.add(value);
+                values.put(key, list);
             }
         }
-    }
-
-    private static List<String> parseKeyParts(String key) {
-        List<String> parts = new ArrayList<>();
-        int start = 0;
-        int bracket = key.indexOf('[');
-        if (bracket < 0) {
-            parts.add(key);
-            return parts;
-        }
-        parts.add(key.substring(0, bracket));
-        start = bracket;
-        while (start < key.length()) {
-            int end = key.indexOf(']', start);
-            if (end < 0) {
-                parts.add(key.substring(start + 1));
-                break;
-            }
-            parts.add(key.substring(start + 1, end));
-            start = end + 1;
-            if (start < key.length() && key.charAt(start) != '[') {
-                // malformed remainder
-                parts.add(key.substring(start));
-                break;
-            }
-        }
-        return parts;
-    }
-
-    private static boolean isIndexToken(String token) {
-        if (token == null || token.isEmpty()) {
-            return false;
-        }
-        for (int i = 0; i < token.length(); i++) {
-            if (!Character.isDigit(token.charAt(i))) {
-                return false;
-            }
-        }
-        return true;
+        return values;
     }
 
     private static String urlDecode(String value) {

@@ -64,31 +64,22 @@ public class JndiDataSourceTest {
 
         AdapterConfig.HostConfig host = new AdapterConfig.HostConfig();
         host.jndiDataSource = "jdbc/AppPool";
-        host.queries.put("getUser", query("SELECT id, name, age FROM users WHERE id = ?", false));
-        host.queries.put("insertUser", query("INSERT INTO users (name, age) VALUES (?, ?)", true));
-        AdapterConfig.QueryConfig v3Read = new AdapterConfig.QueryConfig();
-        v3Read.kind = "read";
-        v3Read.connection = "main";
-        v3Read.sql = "SELECT id, name, age FROM users WHERE id = :id";
-        v3Read.params.add("id");
-        host.queries.put("v3GetUser", v3Read);
-        AdapterConfig.QueryConfig v3Write = new AdapterConfig.QueryConfig();
-        v3Write.kind = "write";
-        v3Write.connection = "main";
-        v3Write.sql = "INSERT INTO users (name, age) VALUES (:name, :age)";
-        v3Write.params.add("name");
-        v3Write.params.add("age");
-        host.queries.put("v3InsertUser", v3Write);
+        AdapterConfig.QueryConfig read = new AdapterConfig.QueryConfig();
+        read.kind = "read";
+        read.connection = "main";
+        read.sql = "SELECT id, name, age FROM users WHERE id = :id";
+        read.params.add("id");
+        host.queries.put("getUser", read);
+        AdapterConfig.QueryConfig write = new AdapterConfig.QueryConfig();
+        write.kind = "write";
+        write.connection = "main";
+        write.sql = "INSERT INTO users (name, age) VALUES (:name, :age)";
+        write.params.add("name");
+        write.params.add("age");
+        host.queries.put("insertUser", write);
 
         cfg.hosts.put("main", host);
         return cfg;
-    }
-
-    private AdapterConfig.QueryConfig query(String sql, boolean write) {
-        AdapterConfig.QueryConfig q = new AdapterConfig.QueryConfig();
-        q.sql = sql;
-        q.write = write;
-        return q;
     }
 
     private FakeServletSupport.FakeResponse invoke(String method, String queryString, String body,
@@ -104,36 +95,27 @@ public class JndiDataSourceTest {
     }
 
     @Test
-    void v2ReadBorrowsAndReturnsPooledConnection() throws Exception {
+    void versionTwoIsRefusedAndBorrowsNothing() throws Exception {
         FakeServletSupport.FakeResponse resp = invoke("GET",
                 "ja_type=getDBFunc&ja_name=getUser&ja_param[]=1", null, "2");
+        assertEquals(400, resp.getStatus());
         JsonNode body = MAPPER.readTree(resp.body());
-        assertEquals(1, body.get("code").asInt());
-        assertEquals(1, pool.borrowed());
-        assertEquals(1, pool.returned());
+        assertEquals("bad_request", body.get("code").asText());
+        assertEquals(0, pool.borrowed());
+        assertEquals(0, pool.returned());
     }
 
-    @Test
-    void v2WriteBorrowsAndReturnsPooledConnection() throws Exception {
-        FakeServletSupport.FakeResponse resp = invoke("POST", null,
-                "{\"ja_type\":\"setDBFunc\",\"ja_name\":\"insertUser\",\"ja_param\":[\"eve\",99]}", "2");
-        JsonNode body = MAPPER.readTree(resp.body());
-        assertEquals(1, body.get("code").asInt());
-        assertEquals(1, body.get("data").get("affected").asInt());
-        assertEquals(1, pool.borrowed());
-        assertEquals(1, pool.returned());
-    }
 
     @Test
-    void v3ReadAndWriteBorrowAndReturnPooledConnections() throws Exception {
+    void readAndWriteBorrowAndReturnPooledConnections() throws Exception {
         FakeServletSupport.FakeResponse read = invoke("GET",
-                "name=v3GetUser&params=%7B%22id%22%3A2%7D", null, "3");
+                "name=getUser&params=%7B%22id%22%3A2%7D", null, "3");
         JsonNode readBody = MAPPER.readTree(read.body());
         assertEquals("bob", readBody.get("data").get(0).path("NAME").asText(
                 readBody.get("data").get(0).path("name").asText()));
 
         FakeServletSupport.FakeResponse write = invoke("POST", null,
-                "{\"name\":\"v3InsertUser\",\"params\":{\"name\":\"eve\",\"age\":99}}", "3");
+                "{\"name\":\"insertUser\",\"params\":{\"name\":\"eve\",\"age\":99}}", "3");
         JsonNode writeBody = MAPPER.readTree(write.body());
         assertEquals(1, writeBody.get("affected").asInt());
         assertTrue(writeBody.has("insertId"));

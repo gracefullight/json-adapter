@@ -12,20 +12,26 @@ import org.junit.jupiter.api.Test;
 import org.yaml.snakeyaml.Yaml;
 
 import java.io.IOException;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.Statement;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+/**
+ * Validates real responses (success and errors) against docs/openapi-v3.yaml.
+ */
 public class OpenApiConformanceTest {
     private static final ObjectMapper MAPPER = new ObjectMapper();
-    private static JsonNode spec;
     private static final JsonSchemaFactory FACTORY = JsonSchemaFactory.getInstance(SpecVersion.VersionFlag.V202012);
+    private static JsonNode spec;
 
     private AdapterConfig config;
     private JsonAdapterServlet servlet;
@@ -35,8 +41,8 @@ public class OpenApiConformanceTest {
     @BeforeAll
     static void loadSpec() throws Exception {
         Path specPath =
-                Path.of("..", "..", "..", "docs", "openapi.yaml").normalize();
-        assertTrue(Files.exists(specPath), "docs/openapi.yaml must exist at " + specPath.toAbsolutePath());
+                Path.of("..", "..", "..", "docs", "openapi-v3.yaml").normalize();
+        assertTrue(Files.exists(specPath), "docs/openapi-v3.yaml must exist at " + specPath.toAbsolutePath());
         Object loaded = new Yaml().load(Files.readString(specPath));
         spec = MAPPER.readTree(MAPPER.writeValueAsString(loaded));
     }
@@ -47,38 +53,32 @@ public class OpenApiConformanceTest {
         try (Connection conn = DriverManager.getConnection("jdbc:h2:mem:oapi;DB_CLOSE_DELAY=-1", "sa", "")) {
             try (Statement st = conn.createStatement()) {
                 st.execute("DROP TABLE IF EXISTS users");
-                st.execute("CREATE TABLE users (id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(100), age INT, created_at VARCHAR(20))");
-                st.execute("INSERT INTO users(name, age, created_at) VALUES ('alice', 30, '2026-01-01')");
-                st.execute("INSERT INTO users(name, age, created_at) VALUES ('bob', 40, '2026-02-01')");
-                st.execute("INSERT INTO users(name, age, created_at) VALUES ('carol', 20, '2026-03-01')");
-                st.execute("INSERT INTO users(name, age, created_at) VALUES ('dave', 50, '2026-04-01')");
+                st.execute("CREATE TABLE users (id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(100), age INT)");
+                st.execute("INSERT INTO users(name, age) VALUES ('alice', 30)");
+                st.execute("INSERT INTO users(name, age) VALUES ('bob', 40)");
             }
         }
-
         config = baseConfig();
-        JsonAdapterAuth auth = (ctx, req) -> true;
         servlet = new JsonAdapterServlet();
-        servlet.initForTest(config, auth);
+        servlet.initForTestAuthorizer(config, (ctx, req) -> AuthResult.ALLOW);
         uploadServlet = new UploadServlet();
-        uploadServlet.initForTest(config, auth);
+        uploadServlet.initForTestAuthorizer(config, (ctx, req) -> AuthResult.ALLOW);
     }
 
-    private AdapterConfig baseConfig() throws IOException {
+    private AdapterConfig baseConfig() {
         AdapterConfig cfg = new AdapterConfig();
         cfg.debug = false;
         cfg.defaultHost = "main";
-        cfg.authHookClass = "test";
         cfg.pagingDefaultSize = 2;
         cfg.pagingMaxSize = 3;
-        cfg.filtersMaxInValues = 3;
 
         AdapterConfig.HostConfig host = new AdapterConfig.HostConfig();
         host.dsn = "jdbc:h2:mem:oapi;DB_CLOSE_DELAY=-1";
         host.user = "sa";
         host.password = "";
-        host.queries.put("getUser", query("SELECT id, name, age FROM users WHERE id = ?", false, false, "id", "name", "age"));
-        host.queries.put("listUsers", query("SELECT id, name, age FROM users WHERE {filters}", false, false, "id", "name", "age", "created_at"));
-        host.queries.put("insertUser", query("INSERT INTO users (name, age) VALUES (?, ?)", true, false));
+        host.queries.put("getUser", queryDef("read", "SELECT id, name, age FROM users WHERE id = :id", List.of("id"), List.of()));
+        host.queries.put("listUsers", queryDef("read", "SELECT id, name, age FROM users WHERE {filters} ORDER BY id", List.of(), List.of("id", "name", "age")));
+        host.queries.put("insertUser", queryDef("write", "INSERT INTO users (name, age) VALUES (:name, :age)", List.of("name", "age"), List.of()));
         cfg.hosts.put("main", host);
 
         AdapterConfig.UploadFolder folder = new AdapterConfig.UploadFolder();
@@ -94,90 +94,175 @@ public class OpenApiConformanceTest {
         return cfg;
     }
 
-    private AdapterConfig.QueryConfig query(String sql, boolean write, boolean custom, String... filters) {
+    private AdapterConfig.QueryConfig queryDef(String kind, String sql, List<String> params, List<String> filters) {
         AdapterConfig.QueryConfig q = new AdapterConfig.QueryConfig();
+        q.kind = kind;
+        q.connection = "main";
         q.sql = sql;
-        q.write = write;
-        q.custom = custom;
-        for (String f : filters) q.filters.add(f);
+        q.params.addAll(params);
+        q.filters.addAll(filters);
         return q;
     }
 
-    @Test
-    void plainReadConforms() throws Exception {
-        JsonNode body = query("GET", "ja_type=getDBFunc&ja_name=getUser&ja_param[]=2", null);
-        assertEquals(200, 200);
-        assertConformsToOperation("/json_adapter", "get", body);
-        assertConformsToSchema("ReadSuccess", body);
+    private static String enc(String value) {
+        return URLEncoder.encode(value, StandardCharsets.UTF_8);
     }
 
     @Test
-    void pagedReadConforms() throws Exception {
-        JsonNode body = query("GET", "ja_type=getDBFunc&ja_name=listUsers&ja_paging[page]=1&ja_paging[size]=2", null);
-        assertConformsToOperation("/json_adapter", "get", body);
-        assertConformsToSchema("PagedReadSuccess", body);
+    void readSuccessConforms() throws Exception {
+        JsonNode body = query("GET", "name=getUser&params=" + enc("{\"id\":1}"), null);
+        assertConformsToResponse("/json_adapter", "get", "200", body);
+        assertConformsToSchema("V3ReadSuccess", body);
     }
 
     @Test
-    void writeConforms() throws Exception {
-        String json = "{\"ja_type\":\"setDBFunc\",\"ja_name\":\"insertUser\",\"ja_param\":[\"eve\",99]}";
-        JsonNode body = queryJson("POST", json);
-        assertConformsToOperation("/json_adapter", "post", body);
-        assertConformsToSchema("WriteSuccess", body);
+    void pagedReadSuccessConforms() throws Exception {
+        JsonNode body = query("GET", "name=listUsers&params=" + enc("{}") + "&page=1&size=2", null);
+        assertConformsToResponse("/json_adapter", "get", "200", body);
+        assertConformsToSchema("V3PagedReadSuccess", body);
     }
 
     @Test
-    void refusalConforms() throws Exception {
-        JsonNode body = query("GET", "ja_type=getDBFunc&ja_name=nope", null);
-        assertEquals(0, body.get("code").asInt());
-        assertConformsToOperation("/json_adapter", "get", body);
-        assertConformsToSchema("Error", body);
+    void writeSuccessConforms() throws Exception {
+        JsonNode body = query("POST", null, "{\"name\":\"insertUser\",\"params\":{\"name\":\"eve\",\"age\":99}}");
+        assertConformsToResponse("/json_adapter", "post", "200", body);
+        assertConformsToSchema("V3WriteSuccess", body);
     }
 
     @Test
-    void uploadConforms() throws Exception {
+    void batchSuccessConforms() throws Exception {
+        JsonNode body = query("POST", null,
+                "{\"batch\":["
+                        + "{\"name\":\"insertUser\",\"params\":{\"name\":\"eve\",\"age\":99}},"
+                        + "{\"name\":\"insertUser\",\"params\":{\"name\":\"frank\",\"age\":98}}"
+                        + "]}");
+        assertConformsToResponse("/json_adapter", "post", "200", body);
+        assertConformsToSchema("V3BatchSuccess", body);
+    }
+
+    @Test
+    void batchFailedProblemConforms() throws Exception {
+        JsonNode body = query("POST", null,
+                "{\"batch\":[{\"name\":\"insertUser\",\"params\":{\"name\":\"eve\",\"age\":99},\"expect\":{\"affected\":9}}]}");
+        assertEquals(409, body.get("status").asInt());
+        assertEquals("batch_failed", body.get("code").asText());
+        assertEquals(0, body.get("step").asInt());
+        assertConformsToResponse("/json_adapter", "post", "409", body);
+        assertConformsToSchema("V3ProblemDetails", body);
+    }
+
+    @Test
+    void unknownQueryProblemConforms() throws Exception {
+        JsonNode body = query("GET", "name=nope&params=" + enc("{}"), null);
+        assertEquals(404, body.get("status").asInt());
+        assertConformsToResponse("/json_adapter", "get", "404", body);
+        assertConformsToSchema("V3ProblemDetails", body);
+    }
+
+    @Test
+    void wrongMethodProblemConforms() throws Exception {
+        JsonNode body = query("GET", "name=insertUser&params=" + enc("{\"name\":\"x\",\"age\":1}"), null);
+        assertEquals(405, body.get("status").asInt());
+        assertConformsToResponse("/json_adapter", "get", "405", body);
+        assertConformsToSchema("V3ProblemDetails", body);
+    }
+
+    @Test
+    void badRequestProblemConforms() throws Exception {
+        JsonNode body = query("GET", "name=listUsers&params=" + enc("{}") + "&page=abc", null);
+        assertEquals(400, body.get("status").asInt());
+        assertConformsToResponse("/json_adapter", "get", "400", body);
+        assertConformsToSchema("V3ProblemDetails", body);
+    }
+
+    @Test
+    void forbiddenProblemConforms() throws Exception {
+        servlet.initForTestAuthorizer(config, (ctx, req) -> AuthResult.DENY);
+        JsonNode body = query("GET", "name=getUser&params=" + enc("{\"id\":1}"), null);
+        assertEquals(403, body.get("status").asInt());
+        assertConformsToResponse("/json_adapter", "get", "403", body);
+        assertConformsToSchema("V3ProblemDetails", body);
+    }
+
+    @Test
+    void unauthenticatedProblemConforms() throws Exception {
+        servlet.initForTestAuthorizer(config, (ctx, req) -> AuthResult.UNAUTHENTICATED);
+        JsonNode body = query("GET", "name=getUser&params=" + enc("{\"id\":1}"), null);
+        assertEquals(401, body.get("status").asInt());
+        assertConformsToResponse("/json_adapter", "get", "401", body);
+        assertConformsToSchema("V3ProblemDetails", body);
+    }
+
+    @Test
+    void unsupportedTypeProblemConforms() throws Exception {
+        FakeServletSupport.FakeRequest req = new FakeServletSupport.FakeRequest("POST", null,
+                "{\"name\":\"insertUser\",\"params\":{\"name\":\"x\",\"age\":1}}").header("X-JA-Version", "3");
+        req.contentType("text/plain");
+        FakeServletSupport.FakeResponse resp = new FakeServletSupport.FakeResponse();
+        servlet.service(req, resp);
+        JsonNode body = MAPPER.readTree(resp.body());
+        assertEquals(415, body.get("status").asInt());
+        assertConformsToResponse("/json_adapter", "post", "415", body);
+        assertConformsToSchema("V3ProblemDetails", body);
+    }
+
+    @Test
+    void uploadSuccessConforms() throws Exception {
         FakeServletSupport.FakeRequest req = new FakeServletSupport.FakeRequest("POST", null, null)
-                .header("X-JA-Version", "2");
+                .header("X-JA-Version", "3");
         req.param("folder", "doc");
         req.part("file", new FakeServletSupport.FakePart("notes.txt", "hello\n".getBytes(), "text/plain"));
         FakeServletSupport.FakeResponse resp = new FakeServletSupport.FakeResponse();
         uploadServlet.doPost(req, resp);
+        assertEquals(201, resp.getStatus());
         JsonNode body = MAPPER.readTree(resp.body());
-        assertEquals(1, body.get("code").asInt());
-        assertConformsToOperation("/upload", "post", body);
-        assertConformsToSchema("UploadSuccess", body);
+        assertConformsToResponse("/upload", "post", "201", body);
+        assertConformsToSchema("V3UploadSuccess", body);
+    }
+
+    @Test
+    void tooLargeProblemConforms() throws Exception {
+        byte[] big = new byte[200];
+        big[0] = 'h';
+        FakeServletSupport.FakeRequest req = new FakeServletSupport.FakeRequest("POST", null, null)
+                .header("X-JA-Version", "3");
+        req.param("folder", "doc");
+        req.part("file", new FakeServletSupport.FakePart("notes.txt", big, "text/plain"));
+        FakeServletSupport.FakeResponse resp = new FakeServletSupport.FakeResponse();
+        uploadServlet.doPost(req, resp);
+        assertEquals(413, resp.getStatus());
+        JsonNode body = MAPPER.readTree(resp.body());
+        assertConformsToResponse("/upload", "post", "413", body);
+        assertConformsToSchema("V3ProblemDetails", body);
     }
 
     private JsonNode query(String method, String queryString, String body) throws Exception {
         FakeServletSupport.FakeRequest req = new FakeServletSupport.FakeRequest(method, queryString, body)
-                .header("X-JA-Version", "2");
+                .header("X-JA-Version", "3");
+        if (body != null) {
+            req.contentType("application/json; charset=UTF-8");
+        }
         FakeServletSupport.FakeResponse resp = new FakeServletSupport.FakeResponse();
         servlet.service(req, resp);
         return MAPPER.readTree(resp.body());
     }
 
-    private JsonNode queryJson(String method, String json) throws Exception {
-        FakeServletSupport.FakeRequest req = new FakeServletSupport.FakeRequest(method, null, json)
-                .header("X-JA-Version", "2");
-        req.contentType("application/json; charset=UTF-8");
-        FakeServletSupport.FakeResponse resp = new FakeServletSupport.FakeResponse();
-        servlet.service(req, resp);
-        return MAPPER.readTree(resp.body());
-    }
-
-    private void assertConformsToOperation(String path, String method, JsonNode body) {
-        // OpenAPI 3.1 stores path keys literally ("/json_adapter"), but JsonPointer
-        // treats "/" as a segment separator. Traverse by tokens instead of spec.at().
-        JsonNode schemaNode = spec.path("paths").path(path).path(method)
-                .path("responses").path("200")
-                .path("content").path("application/json").path("schema");
-        assertFalse(schemaNode.isMissingNode(), "Missing schema for " + method.toUpperCase() + " " + path);
+    private void assertConformsToResponse(String path, String method, String status, JsonNode body) {
+        // OpenAPI 3.1 stores path keys literally ("/json_adapter"), so traverse by tokens.
+        JsonNode responses = spec.path("paths").path(path).path(method).path("responses").path(status);
+        assertFalse(responses.isMissingNode(), "Missing response " + status + " for " + method.toUpperCase() + " " + path);
+        JsonNode resolvedResponse = responses.has("$ref") ? spec.at(responses.get("$ref").asText().substring(1)) : responses;
+        JsonNode schemaNode = resolvedResponse.path("content").path("application/json").path("schema");
+        if (schemaNode.isMissingNode()) {
+            schemaNode = resolvedResponse.path("content").path("application/problem+json").path("schema");
+        }
+        assertFalse(schemaNode.isMissingNode(), "Missing schema for " + method.toUpperCase() + " " + path + " -> " + status);
         JsonNode resolved = resolveRefs(schemaNode);
-        assertValid(resolved, body, method.toUpperCase() + " " + path);
+        assertValid(resolved, body, method.toUpperCase() + " " + path + " -> " + status);
     }
 
     private void assertConformsToSchema(String name, JsonNode body) {
-        JsonNode schemaNode = spec.at("/components/schemas/" + name);
+        JsonNode schemaNode = spec.path("components").path("schemas").path(name);
         assertFalse(schemaNode.isMissingNode(), "Missing schema " + name);
         JsonNode resolved = resolveRefs(schemaNode);
         assertValid(resolved, body, name);
@@ -202,14 +287,7 @@ public class OpenApiConformanceTest {
                 }
             }
             com.fasterxml.jackson.databind.node.ObjectNode out = MAPPER.createObjectNode();
-            node.fields().forEachRemaining(e -> {
-                if (!"$ref".equals(e.getKey())) {
-                    out.set(e.getKey(), resolveRefs(e.getValue()));
-                } else {
-                    // replaced above
-                }
-            });
-            // If it was a pure ref, we already returned resolved target.
+            node.fields().forEachRemaining(e -> out.set(e.getKey(), resolveRefs(e.getValue())));
             return out;
         }
         if (node.isArray()) {
@@ -221,5 +299,4 @@ public class OpenApiConformanceTest {
         }
         return node;
     }
-
 }

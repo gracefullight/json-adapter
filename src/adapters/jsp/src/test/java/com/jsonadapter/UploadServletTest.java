@@ -52,15 +52,19 @@ public class UploadServletTest {
         servlet.initForTest(config, (ctx, req) -> true);
     }
 
-    private JsonNode invoke(String folder, String type, String filename, byte[] content, String contentType) throws Exception {
+    private FakeServletSupport.FakeResponse invokeRaw(String folder, String type, String filename, byte[] content, String contentType) throws Exception {
         FakeServletSupport.FakeRequest req = new FakeServletSupport.FakeRequest("POST", null, null)
-                .header("X-JA-Version", "2");
+                .header("X-JA-Version", "3");
         if (folder != null) req.param("folder", folder);
         if (type != null) req.param("type", type);
         req.part("file", new FakeServletSupport.FakePart(filename, content, contentType));
         FakeServletSupport.FakeResponse resp = new FakeServletSupport.FakeResponse();
         servlet.doPost(req, resp);
-        return MAPPER.readTree(resp.body());
+        return resp;
+    }
+
+    private JsonNode invoke(String folder, String type, String filename, byte[] content, String contentType) throws Exception {
+        return MAPPER.readTree(invokeRaw(folder, type, filename, content, contentType).body());
     }
 
     private static byte[] png(int w, int h) throws IOException {
@@ -72,50 +76,55 @@ public class UploadServletTest {
 
     @Test
     void acceptedUploadStoresServerGeneratedName() throws Exception {
-        JsonNode body = invoke("doc", "image", "holiday.png", png(1, 1), "image/png");
-        assertEquals(1, body.get("code").asInt());
-        String stored = body.get("data").get("file").asText();
+        FakeServletSupport.FakeResponse resp = invokeRaw("doc", "image", "holiday.png", png(1, 1), "image/png");
+        assertEquals(201, resp.getStatus());
+        JsonNode body = MAPPER.readTree(resp.body());
+        String stored = body.get("file").asText();
         assertTrue(stored.matches("^[0-9a-f]{32}\\.png$"));
-        assertEquals("doc", body.get("data").get("folder").asText());
-        assertEquals("/storage/doc/" + stored, body.get("data").get("url").asText());
+        assertEquals("doc", body.get("folder").asText());
+        assertEquals("/storage/doc/" + stored, body.get("url").asText());
         assertTrue(Files.exists(uploadDir.resolve(stored)));
     }
 
     @Test
     void badExtensionIsRefused() throws Exception {
-        JsonNode body = invoke("doc", "image", "shell.php", "<?php echo 1;".getBytes(), "application/x-php");
-        assertEquals(0, body.get("code").asInt());
-        assertEquals("upload refused", body.get("message").asText());
+        FakeServletSupport.FakeResponse resp = invokeRaw("doc", "image", "shell.php", "<?php echo 1;".getBytes(), "application/x-php");
+        assertEquals(415, resp.getStatus());
+        JsonNode body = MAPPER.readTree(resp.body());
+        assertEquals("unsupported_type", body.get("code").asText());
         assertEquals(0, Files.list(uploadDir).count());
     }
 
     @Test
     void spoofedMimeIsRefused() throws Exception {
         // extension allowed, content is not a png
-        JsonNode body = invoke("doc", "image", "notes.png", "hello world".getBytes(), "image/png");
-        assertEquals(0, body.get("code").asInt());
-        assertEquals("upload refused", body.get("message").asText());
+        FakeServletSupport.FakeResponse resp = invokeRaw("doc", "image", "notes.png", "hello world".getBytes(), "image/png");
+        assertEquals(415, resp.getStatus());
+        JsonNode body = MAPPER.readTree(resp.body());
+        assertEquals("unsupported_type", body.get("code").asText());
     }
 
     @Test
     void unknownFolderIsRefused() throws Exception {
-        JsonNode body = invoke("nope", "image", "x.png", png(1, 1), "image/png");
-        assertEquals(0, body.get("code").asInt());
-        assertEquals("upload refused", body.get("message").asText());
+        FakeServletSupport.FakeResponse resp = invokeRaw("nope", "image", "x.png", png(1, 1), "image/png");
+        assertEquals(400, resp.getStatus());
+        JsonNode body = MAPPER.readTree(resp.body());
+        assertEquals("bad_request", body.get("code").asText());
     }
 
     @Test
     void oversizeIsRefused() throws Exception {
         byte[] big = new byte[200];
         big[0] = 'h';
-        JsonNode body = invoke("doc", "document", "notes.txt", big, "text/plain");
-        assertEquals(0, body.get("code").asInt());
-        assertEquals("upload refused", body.get("message").asText());
+        FakeServletSupport.FakeResponse resp = invokeRaw("doc", "document", "notes.txt", big, "text/plain");
+        assertEquals(413, resp.getStatus());
+        JsonNode body = MAPPER.readTree(resp.body());
+        assertEquals("too_large", body.get("code").asText());
     }
 
     @Test
     void oversizeImageDimensionsAreRefusedAsTooLarge() throws Exception {
-        // A real 2x2 PNG against a 1x1 limit on the v3 wire: the contract maps
+        // A real 2x2 PNG against a 1x1 limit on the wire: the contract maps
         // an over-limit image to 413 too_large, like an oversize file.
         config.uploadTypes.get("image").maxWidth = 1;
         config.uploadTypes.get("image").maxHeight = 1;
@@ -136,21 +145,22 @@ public class UploadServletTest {
     void uploadWithoutAuthHookIsRefused() throws Exception {
         config.authHookClass = null;
         servlet.initForTest(config, null);
-        JsonNode body = invoke("doc", "document", "notes.txt", "hello".getBytes(), "text/plain");
-        assertEquals(0, body.get("code").asInt());
-        assertEquals("unauthorized", body.get("message").asText());
+        FakeServletSupport.FakeResponse resp = invokeRaw("doc", "document", "notes.txt", "hello".getBytes(), "text/plain");
+        assertEquals(403, resp.getStatus());
+        JsonNode body = MAPPER.readTree(resp.body());
+        assertEquals("forbidden", body.get("code").asText());
     }
 
     @Test
     void missingFileIsRefused() throws Exception {
         FakeServletSupport.FakeRequest req = new FakeServletSupport.FakeRequest("POST", null, null)
-                .header("X-JA-Version", "2");
+                .header("X-JA-Version", "3");
         req.param("folder", "doc");
         req.param("type", "document");
         FakeServletSupport.FakeResponse resp = new FakeServletSupport.FakeResponse();
         servlet.doPost(req, resp);
+        assertEquals(400, resp.getStatus());
         JsonNode body = MAPPER.readTree(resp.body());
-        assertEquals(0, body.get("code").asInt());
-        assertEquals("upload refused", body.get("message").asText());
+        assertEquals("bad_request", body.get("code").asText());
     }
 }

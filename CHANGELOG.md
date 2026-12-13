@@ -8,9 +8,12 @@
   `X-JA-Version: 2` (or any other present value besides `3`) is now refused
   with `400 bad_request`, and the v2 query and upload paths are deleted.
 
-* Fixed the demo site's editable examples: the highlighted preview and the textarea now share one box (the library's later-loaded base styles no longer shift the caret and selection off the coloured text, and no second border line shows), and every asset URL carries a content-hash `?v=` version so a deploy cannot pair new pages with hours-old cached CSS or JS.
-
-### Removed
+* The legacy v2 protocol in the JSP adapter (`src/adapters/jsp/`): the v2
+  engine, the `ja_type`/`ja_param`/`ja_filter`/`ja_host` request shape, the
+  v2 `{ "code": ... }` envelopes, v2 custom queries and the v2 upload flow
+  are gone. A request with no `X-JA-Version` header or with
+  `X-JA-Version: 3` is served exactly as before; any other present value,
+  including `2`, is refused with `400 bad_request`.
 
 * The 2.x client API: `get`, `post`, `put`, `delete`, `promise`, `file`,
   `fill`, `filter`, `format`, `debug` and `log` are no longer exported, and
@@ -35,6 +38,18 @@ becomes top-level `'queries'`, `'manifest'` and `'query_timeout'` keys, the
 per-host `'queries'` definitions are deleted, and `default_host` is removed
 (each query already names its `connection`). Deployed 2.x pages must move
 to the promise API before the server is upgraded, or stay on 3.3.0.
+
+* JSP adapter configuration now has one shape: every setting that lived in
+  a separate block is read at the top level, and `hosts.<name>.queries`
+  carries the single query definition form (`kind`, `connection`, `sql`,
+  `params`, `array_params`, `server_params`, `filters`, `keyset`,
+  `timeout`). The old shape is not read. Upgrade note: move an existing
+  JSP configuration's query definitions to the top-level form (drop the
+  separate block and the legacy `write`/`custom` flags, keep each query's
+  `kind`/`connection`/`sql`/`params`/`filters` as written today), rename
+  example queries such as `v3GetUser` to `getUser`, and deploy the promise
+  API client before upgrading the server; deployed 2.x pages must move to
+  the promise API before the server is upgraded, or stay on 3.3.0.
 
 * The demo site under `site/` now highlights its code with
   `@tanstack/highlight` (1.2.12, a devDependency used only by the site

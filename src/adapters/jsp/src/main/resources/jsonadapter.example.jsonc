@@ -2,7 +2,7 @@
 // the jsonadapter.config init param, system property or JSONADAPTER_CONFIG
 // environment variable at it. Comments and trailing commas are accepted.
 {
-  // When true, v2 and v3 error bodies include a "detail" field with diagnostics.
+  // When true, error bodies include a "detail" field with diagnostics.
   "debug": false,
   "log": null,
   "defaultHost": "main",
@@ -17,15 +17,15 @@
     "defaultSize": 20,
     "maxSize": 100
   },
-  // Default per-statement time limit in whole seconds for every v3 query
+  // Default per-statement time limit in whole seconds for every query
   // (contract B.3.1), applied with Statement.setQueryTimeout; a query's own
   // "timeout" overrides it. Null (unset) means no limit.
   "queryTimeout": null,
   // Shared query manifest (contract B.3.2): path to one neutral JSON file
-  // whose "queries" object holds the v3 definitions every adapter can load.
+  // whose "queries" object holds the definitions every adapter can load.
   // Connections are named in the file — no secrets belong there; this
   // config keeps the DSNs and credentials. Null (the default) reads no
-  // manifest. Inline v3 queries keep working alongside it; a name declared
+  // manifest. Inline queries keep working alongside it; a name declared
   // in both places is a configuration problem (the check reports it, that
   // query answers 500), and a missing or unparsable manifest is reported
   // by the check and makes only the manifest queries unavailable. The
@@ -48,9 +48,9 @@
       "dsn": "jdbc:mysql://localhost:3306/app?useUnicode=true&characterEncoding=utf8",
       "user": "app",
       "password": "change-me",
-      // Idempotency table for v3 keyed writes on this connection (contract
+      // Idempotency table for keyed writes on this connection (contract
       // B.2.4): the site creates this table in THIS database and names it
-      // here; the adapter never creates or cleans it. A v3 write or batch
+      // here; the adapter never creates or cleans it. A write or batch
       // carrying an Idempotency-Key header is refused with 400 while this is
       // null, and an invalid identifier here is 500.
       //   CREATE TABLE ja_idempotency_keys (
@@ -61,35 +61,7 @@
       //   );
       "idempotency_table": null,
       "queries": {
-        // --- v2 queries: selected by ja_type, positional ? placeholders ---
-        "getUser": {
-          "sql": "SELECT id, name, age FROM users WHERE id = ?",
-          "filters": ["id", "name", "age"]
-        },
-        "searchUsers": {
-          "sql": "SELECT id, name, age FROM users WHERE {filters}",
-          "filters": ["name", "age", "created_at"]
-        },
-        "insertUser": {
-          "sql": "INSERT INTO users (name, age) VALUES (?, ?)",
-          "write": true
-        },
-        "updateUser": {
-          "sql": "UPDATE users SET name = ? WHERE {filters}",
-          "write": true,
-          "filters": ["id", "name"]
-        },
-        "deleteUser": {
-          "sql": "DELETE FROM users WHERE {filters}",
-          "write": true,
-          "filters": ["id"]
-        },
-        "monthlyReport": {
-          "sql": "SELECT name, age FROM users WHERE age > ?",
-          "custom": true
-        },
-
-        // --- v3 queries: selected by name with X-JA-Version: 3 ---
+        // Queries: selected by name. A request may carry X-JA-Version: 3 or no header.
         // kind: "read" (GET) or "write" (POST JSON body).
         // connection: host name whose connection source is used
         //      (default: defaultHost).
@@ -102,14 +74,14 @@
         // server_params: optional; names whose values come only from the
         // auth hook (JsonAdapterServerParams), never from the client.
         // filters: allowed filter columns (read queries only).
-        "v3GetUser": {
+        "getUser": {
           "kind": "read",
           "connection": "main",
           "sql": "SELECT id, name, age FROM users WHERE id = :id",
           "params": ["id"],
           "timeout": null
         },
-        "v3ListUsers": {
+        "listUsers": {
           "kind": "read",
           "connection": "main",
           "sql": "SELECT id, name, age, created_at FROM users WHERE {filters} ORDER BY id",
@@ -121,7 +93,7 @@
         // (empty for the first page, then the page.next cursor). The columns
         // MUST be NOT NULL and together identify a row uniquely — end with a
         // unique key (here the primary key id).
-        "v3ListUsersKeyset": {
+        "listUsersKeyset": {
           "kind": "read",
           "connection": "main",
           "sql": "SELECT id, name, age, created_at FROM users WHERE {filters}",
@@ -132,26 +104,26 @@
             { "column": "id", "order": "desc" }
           ]
         },
-        "v3InsertUser": {
+        "insertUser": {
           "kind": "write",
           "connection": "main",
           "sql": "INSERT INTO users (name, age) VALUES (:name, :age)",
           "params": ["name", "age"]
         },
-        "v3RenameUser": {
+        "renameUser": {
           "kind": "write",
           "connection": "main",
           "sql": "UPDATE users SET name = :name WHERE id = :id",
           "params": ["name", "id"]
         },
-        "v3GetUsersByIds": {
+        "getUsersByIds": {
           "kind": "read",
           "connection": "main",
           "sql": "SELECT id, name, age FROM users WHERE id IN (:ids)",
           "params": ["ids"],
           "array_params": ["ids"]
         },
-        "v3DeactivateUsers": {
+        "deactivateUsers": {
           "kind": "write",
           "connection": "main",
           "sql": "UPDATE users SET age = 0 WHERE id IN (:ids)",
@@ -169,11 +141,11 @@
         "url": "/storage/uploads/doc"
       }
     },
-    // Upload tracking for v3 (contract B.9): opt-in. The site creates the
-    // table in the named connection's database; a successful v3 upload then
+    // Upload tracking (contract B.9): opt-in. The site creates the
+    // table in the named connection's database; a successful upload then
     // inserts its row (path, unclaimed, now) before answering 201, the
     // response gains a "path" field ("<folder>/<file>") a later write/batch
-    // claims with its top-level "uploads" array, and each v3 upload
+    // claims with its top-level "uploads" array, and each upload
     // opportunistically sweeps unclaimed files older than ttl_hours
     // (default 24; sweep interval and per-sweep bound are fixed by the
     // contract). Without this block nothing changes: no "path" field, and a

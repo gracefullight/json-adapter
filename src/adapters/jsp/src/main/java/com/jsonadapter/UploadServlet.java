@@ -40,57 +40,41 @@ public class UploadServlet extends HttpServlet {
 
     @Override
     protected void doPost(HttpServletRequest req, HttpServletResponse resp) throws IOException {
-        String requestId = null;
         if (JsonAdapterServlet.hasUnsupportedVersion(req)) {
             String version = req.getHeader(JsonAdapterServlet.VERSION_HEADER);
-            requestId = JaRequestId.resolveFor(req);
+            String requestId = JaRequestId.resolveFor(req);
             HttpSupport.log(config, "unsupported protocol version", String.valueOf(version), requestId);
             HttpSupport.writeProblem(resp, 400, "bad_request", "Bad request",
                     debugDetail("unsupported " + JsonAdapterServlet.VERSION_HEADER + " value: " + version), null, requestId);
             return;
         }
-        boolean v3 = JsonAdapterServlet.isV3(req);
-        if (v3) {
-            requestId = JaRequestId.resolveFor(req);
-        }
+        String requestId = JaRequestId.resolveFor(req);
         // Idempotency is supported for writes and batches only (contract
-        // B.2.4): a v3 upload carrying the header is refused before auth runs.
-        if (v3 && req.getHeader("Idempotency-Key") != null) {
+        // B.2.4): an upload carrying the header is refused before auth runs.
+        if (req.getHeader("Idempotency-Key") != null) {
             HttpSupport.writeProblem(resp, 400, "bad_request", "Bad request",
                     debugDetail("Idempotency-Key is not supported for uploads"), null, requestId);
             return;
         }
         try {
-            Map<String, Object> body = handler.handle(req, v3);
-            if (v3) {
-                HttpSupport.writeJson(resp, 201, body, requestId);
-            } else {
-                HttpSupport.writeJson(resp, 200, body);
-            }
+            Map<String, Object> body = handler.handle(req);
+            HttpSupport.writeJson(resp, 201, body, requestId);
         } catch (JaException e) {
             HttpSupport.log(config, "upload refused: " + e.getClientMessage(), e.getLogDetail(), requestId);
-            if (v3) {
-                writeV3Error(resp, e, requestId);
-            } else {
-                HttpSupport.writeJson(resp, e.getStatus(), HttpSupport.errorBody(config, e.getClientMessage(), e.getLogDetail()));
-            }
+            writeError(resp, e, requestId);
         } catch (Exception e) {
             String detail = e.getClass().getName() + ": " + e.getMessage();
             HttpSupport.log(config, "upload failed", detail, requestId);
-            if (v3) {
-                HttpSupport.writeProblem(resp, 500, "server_error", "Server error", debugDetail(detail), null, requestId);
-            } else {
-                HttpSupport.writeJson(resp, 500, HttpSupport.errorBody(config, "server error", detail));
-            }
+            HttpSupport.writeProblem(resp, 500, "server_error", "Server error", debugDetail(detail), null, requestId);
         }
     }
 
-    private void writeV3Error(HttpServletResponse resp, JaException e) throws IOException {
-        writeV3Error(resp, e, null);
+    private void writeError(HttpServletResponse resp, JaException e) throws IOException {
+        writeError(resp, e, null);
     }
 
-    private void writeV3Error(HttpServletResponse resp, JaException e, String requestId) throws IOException {
-        if (e.isV3()) {
+    private void writeError(HttpServletResponse resp, JaException e, String requestId) throws IOException {
+        if (e.isProblem()) {
             HttpSupport.writeProblem(resp, e.getStatus(), e.getProblemCode(), e.getProblemTitle(), debugDetail(e.getLogDetail()), null, requestId);
             return;
         }
@@ -114,12 +98,8 @@ public class UploadServlet extends HttpServlet {
                     debugDetail("unsupported " + JsonAdapterServlet.VERSION_HEADER + " value: " + version), null, requestId);
             return;
         }
-        if (JsonAdapterServlet.isV3(req)) {
-            HttpSupport.writeProblem(resp, 405, "wrong_method", "Wrong method", "GET is not supported for upload", null,
-                    JaRequestId.resolveFor(req));
-            return;
-        }
-        HttpSupport.writeJson(resp, 405, HttpSupport.errorBody(config, "method not allowed", "GET not allowed for upload"));
+        HttpSupport.writeProblem(resp, 405, "wrong_method", "Wrong method", "GET is not supported for upload", null,
+                JaRequestId.resolveFor(req));
     }
 
     // For tests

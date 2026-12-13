@@ -28,9 +28,9 @@ import java.util.logging.Logger;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * Protocol v3 tests for the JSP adapter (docs/backend-contract.md Part B).
+ * Protocol tests for the JSP adapter (docs/backend-contract.md Part B).
  */
-public class V3ServletTest {
+public class ServletTest {
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private AdapterConfig config;
@@ -40,8 +40,8 @@ public class V3ServletTest {
 
     @BeforeEach
     void setUp() throws Exception {
-        uploadDir = Files.createTempDirectory("ja_v3_uploads_");
-        try (Connection conn = DriverManager.getConnection("jdbc:h2:mem:v3test;DB_CLOSE_DELAY=-1", "sa", "")) {
+        uploadDir = Files.createTempDirectory("ja_uploads_");
+        try (Connection conn = DriverManager.getConnection("jdbc:h2:mem:servletest;DB_CLOSE_DELAY=-1", "sa", "")) {
             try (Statement st = conn.createStatement()) {
                 st.execute("DROP TABLE IF EXISTS users");
                 st.execute("CREATE TABLE users (id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(100), age INT, created_at VARCHAR(20))");
@@ -72,23 +72,23 @@ public class V3ServletTest {
         cfg.filtersMaxInValues = 3;
 
         AdapterConfig.HostConfig host = new AdapterConfig.HostConfig();
-        host.dsn = "jdbc:h2:mem:v3test;DB_CLOSE_DELAY=-1";
+        host.dsn = "jdbc:h2:mem:servletest;DB_CLOSE_DELAY=-1";
         host.user = "sa";
         host.password = "";
         host.idempotencyTable = "ja_idempotency_keys";
 
-        host.queries.put("getUser", v3Query("read", "SELECT id, name, age FROM users WHERE id = :id", List.of("id"), List.of()));
-        AdapterConfig.QueryConfig byIds = v3Query("read", "SELECT id, name, age FROM users WHERE id IN (:ids) ORDER BY id", List.of("ids"), List.of());
+        host.queries.put("getUser", queryDef("read", "SELECT id, name, age FROM users WHERE id = :id", List.of("id"), List.of()));
+        AdapterConfig.QueryConfig byIds = queryDef("read", "SELECT id, name, age FROM users WHERE id IN (:ids) ORDER BY id", List.of("ids"), List.of());
         byIds.arrayParams.add("ids");
         host.queries.put("getUsersByIds", byIds);
-        AdapterConfig.QueryConfig byIdsTwice = v3Query("read", "SELECT id, name, age FROM users WHERE id IN (:ids) OR id IN (:ids) ORDER BY id", List.of("ids"), List.of());
+        AdapterConfig.QueryConfig byIdsTwice = queryDef("read", "SELECT id, name, age FROM users WHERE id IN (:ids) OR id IN (:ids) ORDER BY id", List.of("ids"), List.of());
         byIdsTwice.arrayParams.add("ids");
         host.queries.put("getUsersByIdsTwice", byIdsTwice);
-        AdapterConfig.QueryConfig deactivate = v3Query("write", "UPDATE users SET age = 0 WHERE id IN (:ids)", List.of("ids"), List.of());
+        AdapterConfig.QueryConfig deactivate = queryDef("write", "UPDATE users SET age = 0 WHERE id IN (:ids)", List.of("ids"), List.of());
         deactivate.arrayParams.add("ids");
         host.queries.put("deactivateUsers", deactivate);
-        host.queries.put("listUsers", v3Query("read", "SELECT id, name, age FROM users WHERE {filters} ORDER BY id", List.of(), List.of("id", "name", "age", "created_at")));
-        AdapterConfig.QueryConfig keyset = v3Query("read", "SELECT id, name, age, created_at FROM users WHERE {filters}", List.of(), List.of("id", "name", "age", "created_at"));
+        host.queries.put("listUsers", queryDef("read", "SELECT id, name, age FROM users WHERE {filters} ORDER BY id", List.of(), List.of("id", "name", "age", "created_at")));
+        AdapterConfig.QueryConfig keyset = queryDef("read", "SELECT id, name, age, created_at FROM users WHERE {filters}", List.of(), List.of("id", "name", "age", "created_at"));
         keyset.hasKeyset = true;
         AdapterConfig.KeysetColumn ageColumn = new AdapterConfig.KeysetColumn();
         ageColumn.column = "created_at";
@@ -99,34 +99,29 @@ public class V3ServletTest {
         idColumn.order = "desc";
         keyset.keyset.add(idColumn);
         host.queries.put("listUsersKeyset", keyset);
-        host.queries.put("noFilterUsers", v3Query("read", "SELECT id, name FROM users", List.of(), List.of()));
-        host.queries.put("insertUser", v3Query("write", "INSERT INTO users (name, age) VALUES (:name, :age)", List.of("name", "age"), List.of()));
-        host.queries.put("renameUser", v3Query("write", "UPDATE users SET name = :name WHERE id = :id", List.of("name", "id"), List.of()));
+        host.queries.put("noFilterUsers", queryDef("read", "SELECT id, name FROM users", List.of(), List.of()));
+        host.queries.put("insertUser", queryDef("write", "INSERT INTO users (name, age) VALUES (:name, :age)", List.of("name", "age"), List.of()));
+        host.queries.put("renameUser", queryDef("write", "UPDATE users SET name = :name WHERE id = :id", List.of("name", "id"), List.of()));
         // Batch rollback fixtures: a duplicate-PK insert fails at the database,
         // and a DELETE reports no generated key in H2 (an UPDATE would).
-        host.queries.put("insertUserWithId", v3Query("write", "INSERT INTO users (id, name, age) VALUES (:id, :name, :age)", List.of("id", "name", "age"), List.of()));
-        host.queries.put("deleteUser", v3Query("write", "DELETE FROM users WHERE id = :id", List.of("id"), List.of()));
-        AdapterConfig.QueryConfig own = v3Query("read", "SELECT id, name, age FROM users WHERE id = :userId", List.of(), List.of());
+        host.queries.put("insertUserWithId", queryDef("write", "INSERT INTO users (id, name, age) VALUES (:id, :name, :age)", List.of("id", "name", "age"), List.of()));
+        host.queries.put("deleteUser", queryDef("write", "DELETE FROM users WHERE id = :id", List.of("id"), List.of()));
+        AdapterConfig.QueryConfig own = queryDef("read", "SELECT id, name, age FROM users WHERE id = :userId", List.of(), List.of());
         own.serverParams.add("userId");
         host.queries.put("getOwnUser", own);
-        AdapterConfig.QueryConfig renameOwn = v3Query("write", "UPDATE users SET name = :name WHERE id = :userId", List.of("name"), List.of());
+        AdapterConfig.QueryConfig renameOwn = queryDef("write", "UPDATE users SET name = :name WHERE id = :userId", List.of("name"), List.of());
         renameOwn.serverParams.add("userId");
         host.queries.put("renameOwnUser", renameOwn);
-
-        AdapterConfig.QueryConfig v2User = new AdapterConfig.QueryConfig();
-        v2User.sql = "SELECT id, name, age FROM users WHERE id = ?";
-        v2User.filters.add("id");
-        host.queries.put("v2User", v2User);
 
         cfg.hosts.put("main", host);
 
         // A second host/connection onto the same in-memory database, so a
         // mixed-connection batch can be refused.
         AdapterConfig.HostConfig other = new AdapterConfig.HostConfig();
-        other.dsn = "jdbc:h2:mem:v3test;DB_CLOSE_DELAY=-1";
+        other.dsn = "jdbc:h2:mem:servletest;DB_CLOSE_DELAY=-1";
         other.user = "sa";
         other.password = "";
-        other.queries.put("insertUserOther", v3Query("write", "INSERT INTO users (name, age) VALUES (:name, :age)", List.of("name", "age"), List.of()));
+        other.queries.put("insertUserOther", queryDef("write", "INSERT INTO users (name, age) VALUES (:name, :age)", List.of("name", "age"), List.of()));
         other.queries.get("insertUserOther").connection = "other";
         cfg.hosts.put("other", other);
 
@@ -144,7 +139,7 @@ public class V3ServletTest {
         return cfg;
     }
 
-    private AdapterConfig.QueryConfig v3Query(String kind, String sql, List<String> params, List<String> filters) {
+    private AdapterConfig.QueryConfig queryDef(String kind, String sql, List<String> params, List<String> filters) {
         AdapterConfig.QueryConfig q = new AdapterConfig.QueryConfig();
         q.kind = kind;
         q.connection = "main";
@@ -180,10 +175,6 @@ public class V3ServletTest {
         FakeServletSupport.FakeResponse resp = new FakeServletSupport.FakeResponse();
         servlet.service(req, resp);
         return resp;
-    }
-
-    private JsonNode invokeV3Raw(String method, String queryString, String body) throws Exception {
-        return invoke(method, queryString, body);
     }
 
     private static String enc(String value) {
@@ -357,7 +348,7 @@ public class V3ServletTest {
     // --- version selection ---------------------------------------------------
 
     @Test
-    void missingVersionHeaderUsesV3Path() throws Exception {
+    void missingVersionHeaderIsAccepted() throws Exception {
         FakeServletSupport.FakeResponse resp = invokeRaw("GET", "name=getUser&params=" + paramsJson("{\"id\":1}"), null, Map.of());
         JsonNode body = MAPPER.readTree(resp.body());
         assertEquals(200, resp.getStatus());
@@ -365,13 +356,12 @@ public class V3ServletTest {
     }
 
     @Test
-    void versionTwoSelectsTheV2Path() throws Exception {
-        FakeServletSupport.FakeResponse resp = invokeRaw("GET", "ja_type=getDBFunc&ja_name=v2User&ja_param[]=1", null, Map.of("X-JA-Version", "2"));
+    void versionTwoIsRefusedLikeAnyOtherValue() throws Exception {
+        FakeServletSupport.FakeResponse resp = invokeRaw("GET", "ja_type=getDBFunc&ja_name=getUser&ja_param[]=1", null, Map.of("X-JA-Version", "2"));
         JsonNode body = MAPPER.readTree(resp.body());
-        assertEquals(200, resp.getStatus());
-        assertEquals("application/json; charset=utf-8", resp.getContentType());
-        assertEquals(1, body.get("code").asInt());
-        assertEquals("alice", field(body.get("data").get(0), "name").asText());
+        assertEquals(400, resp.getStatus());
+        assertEquals("application/problem+json; charset=utf-8", resp.getContentType());
+        assertProblem(body, 400, "bad_request");
     }
 
     @Test
@@ -384,7 +374,7 @@ public class V3ServletTest {
     }
 
     @Test
-    void versionThreeSelectsV3() throws Exception {
+    void versionThreeIsAccepted() throws Exception {
         JsonNode body = invoke("GET", "name=getUser&params=" + paramsJson("{\"id\":2}"), null);
         assertEquals("bob", field(body.get("data").get(0), "name").asText());
     }
@@ -839,7 +829,7 @@ public class V3ServletTest {
 
     @Test
     void writeQueryWithAFiltersMarkerIs500() throws Exception {
-        AdapterConfig.QueryConfig bad = v3Query("write", "UPDATE users SET name = :name WHERE {filters}", List.of("name"), List.of());
+        AdapterConfig.QueryConfig bad = queryDef("write", "UPDATE users SET name = :name WHERE {filters}", List.of("name"), List.of());
         config.hosts.get("main").queries.put("badWrite", bad);
         JsonNode body = invoke("POST", null, "{\"name\":\"badWrite\",\"params\":{\"name\":\"x\"}}");
         assertProblem(body, 500, "server_error");
@@ -865,7 +855,7 @@ public class V3ServletTest {
     }
 
     private int keyCount() throws Exception {
-        try (Connection conn = DriverManager.getConnection("jdbc:h2:mem:v3test;DB_CLOSE_DELAY=-1", "sa", "");
+        try (Connection conn = DriverManager.getConnection("jdbc:h2:mem:servletest;DB_CLOSE_DELAY=-1", "sa", "");
              Statement st = conn.createStatement();
              var rs = st.executeQuery("SELECT COUNT(*) FROM ja_idempotency_keys")) {
             rs.next();
@@ -1011,7 +1001,7 @@ public class V3ServletTest {
         // once to learn the fingerprint, then clear the body.
         String payload = "{\"name\":\"insertUser\",\"params\":{\"name\":\"eve\",\"age\":22}}";
         assertEquals(200, keyedPost(payload, "order-1008").getStatus());
-        try (Connection conn = DriverManager.getConnection("jdbc:h2:mem:v3test;DB_CLOSE_DELAY=-1", "sa", "");
+        try (Connection conn = DriverManager.getConnection("jdbc:h2:mem:servletest;DB_CLOSE_DELAY=-1", "sa", "");
              Statement st = conn.createStatement()) {
             st.execute("UPDATE ja_idempotency_keys SET response_body = NULL WHERE idempotency_key = 'order-1008'");
             st.execute("DELETE FROM users WHERE name = 'eve'");
@@ -1302,7 +1292,7 @@ public class V3ServletTest {
     }
 
     @Test
-    void booleanAuthHookStillWorksForV3() throws Exception {
+    void booleanAuthHookStillWorks() throws Exception {
         servlet.initForTest(config, (ctx, req) -> true);
         JsonNode allowed = invoke("GET", "name=getUser&params=" + paramsJson("{\"id\":1}"), null);
         assertEquals("alice", field(allowed.get("data").get(0), "name").asText());
@@ -1385,7 +1375,7 @@ public class V3ServletTest {
         assertProblem(refused, 403, "forbidden");
     }
 
-    // --- v3 uploads ----------------------------------------------------------
+    // --- uploads ----------------------------------------------------------
 
     private FakeServletSupport.FakeResponse upload(String folder, String filename, byte[] content, String contentType, JsonAdapterAuthorizer auth) throws Exception {
         uploadServlet.initForTestAuthorizer(config, auth);
@@ -1400,7 +1390,7 @@ public class V3ServletTest {
     }
 
     @Test
-    void v3UploadReturns201AndBody() throws Exception {
+    void uploadReturns201AndBody() throws Exception {
         FakeServletSupport.FakeResponse resp = upload("doc", "notes.txt", "hello".getBytes(), "text/plain", (ctx, req) -> AuthResult.ALLOW);
         assertEquals(201, resp.getStatus());
         JsonNode body = MAPPER.readTree(resp.body());
@@ -1412,7 +1402,7 @@ public class V3ServletTest {
     }
 
     @Test
-    void v3UploadOversizeIs413() throws Exception {
+    void uploadOversizeIs413() throws Exception {
         byte[] big = new byte[200];
         big[0] = 'h';
         FakeServletSupport.FakeResponse resp = upload("doc", "notes.txt", big, "text/plain", (ctx, req) -> AuthResult.ALLOW);
@@ -1422,7 +1412,7 @@ public class V3ServletTest {
     }
 
     @Test
-    void v3UploadBadTypeIs415() throws Exception {
+    void uploadBadTypeIs415() throws Exception {
         FakeServletSupport.FakeResponse resp = upload("doc", "shell.exe", "x".getBytes(), "application/x-msdownload", (ctx, req) -> AuthResult.ALLOW);
         assertEquals(415, resp.getStatus());
         JsonNode body = MAPPER.readTree(resp.body());
@@ -1430,21 +1420,36 @@ public class V3ServletTest {
     }
 
     @Test
-    void v3UploadDeniedIs403() throws Exception {
+    void uploadDeniedIs403() throws Exception {
         FakeServletSupport.FakeResponse resp = upload("doc", "notes.txt", "hello".getBytes(), "text/plain", (ctx, req) -> AuthResult.DENY);
         assertEquals(403, resp.getStatus());
         assertProblem(MAPPER.readTree(resp.body()), 403, "forbidden");
     }
 
     @Test
-    void v3UploadUnauthenticatedIs401() throws Exception {
+    void uploadUnauthenticatedIs401() throws Exception {
         FakeServletSupport.FakeResponse resp = upload("doc", "notes.txt", "hello".getBytes(), "text/plain", (ctx, req) -> AuthResult.UNAUTHENTICATED);
         assertEquals(401, resp.getStatus());
         assertProblem(MAPPER.readTree(resp.body()), 401, "unauthenticated");
     }
 
     @Test
-    void v3UploadWithoutHookIs403() throws Exception {
+    void uploadWithVersionTwoIs400Problem() throws Exception {
+        uploadServlet.initForTestAuthorizer(config, (ctx, req) -> AuthResult.ALLOW);
+        FakeServletSupport.FakeRequest req = new FakeServletSupport.FakeRequest("POST", null, null)
+                .header("X-JA-Version", "2");
+        req.param("folder", "doc");
+        req.param("type", "document");
+        req.part("file", new FakeServletSupport.FakePart("notes.txt", "hello".getBytes(), "text/plain"));
+        FakeServletSupport.FakeResponse resp = new FakeServletSupport.FakeResponse();
+        uploadServlet.doPost(req, resp);
+        assertEquals(400, resp.getStatus());
+        assertEquals("application/problem+json; charset=utf-8", resp.getContentType());
+        assertProblem(MAPPER.readTree(resp.body()), 400, "bad_request");
+    }
+
+    @Test
+    void uploadWithoutHookIs403() throws Exception {
         FakeServletSupport.FakeResponse resp = upload("doc", "notes.txt", "hello".getBytes(), "text/plain", null);
         assertEquals(403, resp.getStatus());
         assertProblem(MAPPER.readTree(resp.body()), 403, "forbidden");
@@ -1476,7 +1481,7 @@ public class V3ServletTest {
     }
 
     @Test
-    void authContextCarriesV3Fields() throws Exception {
+    void authContextCarriesFields() throws Exception {
         List<Map<String, Object>> seen = new ArrayList<>();
         servlet.initForTestAuthorizer(config, (ctx, req) -> {
             seen.add(ctx);
@@ -1514,23 +1519,23 @@ public class V3ServletTest {
     }
 
     @Test
-    void exampleConfigLoadsWithV3Queries() throws Exception {
+    void exampleConfigLoadsQueries() throws Exception {
         Path example = Path.of("src", "main", "resources", "jsonadapter.example.jsonc");
         assertTrue(Files.exists(example), "example config must exist");
         AdapterConfig loaded = AdapterConfig.load(example.toString());
-        AdapterConfig.QueryConfig read = loaded.hosts.get("main").queries.get("v3ListUsers");
+        AdapterConfig.QueryConfig read = loaded.hosts.get("main").queries.get("listUsers");
         assertNotNull(read);
-        assertTrue(read.isV3Read());
+        assertTrue(read.isRead());
         assertEquals(List.of("id", "name", "age", "created_at"), read.filters);
-        AdapterConfig.QueryConfig write = loaded.hosts.get("main").queries.get("v3InsertUser");
+        AdapterConfig.QueryConfig write = loaded.hosts.get("main").queries.get("insertUser");
         assertNotNull(write);
-        assertTrue(write.isV3Write());
+        assertTrue(write.isWrite());
         assertEquals(List.of("name", "age"), write.params);
     }
 
     @Test
     void oversizedWriteBodyIsA400ProblemNotAHeapFill() throws Exception {
-        // The v3 write body is capped: a body over the limit is refused with
+        // The write body is capped: a body over the limit is refused with
         // bad_request before Jackson parses anything.
         byte[] huge = new byte[(int) HttpSupport.MAX_BODY_BYTES + 1];
         java.util.Arrays.fill(huge, (byte) ' ');
@@ -1568,7 +1573,7 @@ public class V3ServletTest {
 
         @Override
         public Connection getConnection() throws SQLException {
-            Connection real = DriverManager.getConnection("jdbc:h2:mem:v3test;DB_CLOSE_DELAY=-1", "sa", "");
+            Connection real = DriverManager.getConnection("jdbc:h2:mem:servletest;DB_CLOSE_DELAY=-1", "sa", "");
             return (Connection) Proxy.newProxyInstance(RecordingDataSource.class.getClassLoader(),
                     new Class<?>[] { Connection.class }, (proxy, method, args) -> {
                         try {
@@ -1612,31 +1617,31 @@ public class V3ServletTest {
     @Test
     void timeoutErrorClassification() {
         java.sql.SQLException pgsql = new java.sql.SQLException("canceling statement due to statement timeout", "57014", 0);
-        assertTrue(V3Engine.isTimeoutError(pgsql));
+        assertTrue(QueryEngine.isTimeoutError(pgsql));
         java.sql.SQLException mysql = new java.sql.SQLException("Query execution was interrupted", "HY000", 3024);
-        assertTrue(V3Engine.isTimeoutError(mysql));
+        assertTrue(QueryEngine.isTimeoutError(mysql));
         java.sql.SQLException sqlserver = new java.sql.SQLException("Query timeout expired", "HYT00", 0);
-        assertTrue(V3Engine.isTimeoutError(sqlserver));
+        assertTrue(QueryEngine.isTimeoutError(sqlserver));
         java.sql.SQLException hy008 = new java.sql.SQLException("connection timeout expired", "HY008", 0);
-        assertTrue(V3Engine.isTimeoutError(hy008));
+        assertTrue(QueryEngine.isTimeoutError(hy008));
         // SQLTimeoutException is what setQueryTimeout raises (JDBC 4).
-        assertTrue(V3Engine.isTimeoutError(new java.sql.SQLTimeoutException("query timeout expired")));
+        assertTrue(QueryEngine.isTimeoutError(new java.sql.SQLTimeoutException("query timeout expired")));
         java.sql.SQLException wrappedTimeout = new java.sql.SQLException("wrapped", "42000", 1);
         wrappedTimeout.setNextException(new java.sql.SQLTimeoutException("inner timeout"));
-        assertTrue(V3Engine.isTimeoutError(wrappedTimeout));
+        assertTrue(QueryEngine.isTimeoutError(wrappedTimeout));
         // SQL Server error 105 is "Unclosed quotation mark" -- a syntax
         // error, never a timeout.
         java.sql.SQLException sql105 = new java.sql.SQLException("Unclosed quotation mark after the character string ''.", "HY000", 105);
-        assertFalse(V3Engine.isTimeoutError(sql105));
+        assertFalse(QueryEngine.isTimeoutError(sql105));
         java.sql.SQLException other = new java.sql.SQLException("Table not found", "42S02", 1146);
-        assertFalse(V3Engine.isTimeoutError(other));
+        assertFalse(QueryEngine.isTimeoutError(other));
         java.sql.SQLException linked = new java.sql.SQLException("wrapped", "42000", 1);
         linked.setNextException(pgsql);
-        assertTrue(V3Engine.isTimeoutError(linked));
+        assertTrue(QueryEngine.isTimeoutError(linked));
     }
 
     @Test
-    void requestIdIsEchoedGeneratedAndAbsentOnV2() throws Exception {
+    void requestIdIsEchoedAndGenerated() throws Exception {
         String qs = "name=getUser&params=" + enc("{\"id\":2}");
         FakeServletSupport.FakeResponse echoed = invokeRaw("GET", qs, null,
                 Map.of("X-JA-Version", "3", "X-Request-Id", "jsp-req-1"));
@@ -1655,10 +1660,6 @@ public class V3ServletTest {
         assertEquals(404, problem.getStatus());
         assertEquals("jsp-prob-1", problem.getHeader("X-Request-Id"));
 
-        FakeServletSupport.FakeResponse v2 = invokeRaw("GET",
-                "ja_host=main&ja_type=getDBFunc&ja_name=getUser&ja_param%5B%5D=2", null,
-                Map.of("X-JA-Version", "2", "X-Request-Id", "jsp-req-1"));
-        assertNull(v2.getHeader("X-Request-Id"));
     }
 
     @Test

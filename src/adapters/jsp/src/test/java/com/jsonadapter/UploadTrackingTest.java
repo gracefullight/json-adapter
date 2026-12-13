@@ -25,7 +25,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * Upload tracking and claiming (contract B.9) against H2: the tracking row
  * insert, the claim inside the write transaction, the unclaimed sweep and
  * the configuration check rules. The shared cases live in
- * conformance/cases/89-97.json and run in V3ConformanceTest; these tests
+ * conformance/cases/89-97.json and run in ConformanceTest; these tests
  * pin the JSP-specific edges (a failed recording deletes the file wherever
  * it was dropped, the sweep's static gate, path resolution).
  */
@@ -34,7 +34,7 @@ public class UploadTrackingTest {
     /**
      * Holds {@link UploadSweepGateLock#LOCK} across each test's setup, body
      * and assertions, so the gate reset in {@code setUp} and the uploads
-     * that follow stay atomic against {@code V3ConformanceTest} even if the
+     * that follow stay atomic against {@code ConformanceTest} even if the
      * suite ever runs in parallel.
      */
     static final class SweepGateLockExtension implements InvocationInterceptor {
@@ -272,18 +272,18 @@ public class UploadTrackingTest {
 
     @Test
     void configCheckReportsTrackingProblems() {
-        assertTrue(V3ConfigCheck.check(config).stream()
+        assertTrue(ConfigCheck.check(config).stream()
                 .noneMatch(p -> p.contains("tracking")));
         config.uploadTrackingTable = "ja uploads; DROP TABLE users";
-        assertTrue(V3ConfigCheck.check(config).stream()
+        assertTrue(ConfigCheck.check(config).stream()
                 .anyMatch(p -> p.contains("tracking table")));
         config.uploadTrackingTable = "ja_uploads";
         config.uploadTrackingTtlHours = 0;
-        assertTrue(V3ConfigCheck.check(config).stream()
+        assertTrue(ConfigCheck.check(config).stream()
                 .anyMatch(p -> p.contains("ttl_hours")));
         config.uploadTrackingTtlHours = 24;
         config.uploadTrackingConnection = "missing";
-        assertTrue(V3ConfigCheck.check(config).stream()
+        assertTrue(ConfigCheck.check(config).stream()
                 .anyMatch(p -> p.contains("tracking connection")));
     }
 }

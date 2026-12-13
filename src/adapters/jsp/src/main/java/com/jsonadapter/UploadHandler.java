@@ -34,44 +34,34 @@ public final class UploadHandler {
         this.auth = auth;
     }
 
-    public Map<String, Object> handle(HttpServletRequest request) {
-        return handle(request, false);
-    }
-
     /**
-     * Handles an upload. When {@code v3} is true the response body is the v3
-     * shape ({@code file, folder, size, url?}) and errors are RFC 9457 problem
-     * details; otherwise the v2 envelope is kept.
+     * Handles an upload. The response body is {@code file, folder, size, url?}
+     * and errors are RFC 9457 problem details.
      */
-    public Map<String, Object> handle(HttpServletRequest request, boolean v3) {
-        authorizeUpload(request, v3);
+    public Map<String, Object> handle(HttpServletRequest request) {
+        authorizeUpload(request);
 
         Part filePart;
         try {
             filePart = request.getPart("file");
         } catch (Exception e) {
-            throw v3 ? v3Error(400, "bad_request", "Bad request", "file field missing: " + e.getMessage())
-                    : new JaException("upload refused", "file field missing: " + e.getMessage());
+            throw JaException.problem(400, "bad_request", "Bad request", "file field missing: " + e.getMessage());
         }
         if (filePart == null || filePart.getSize() <= 0) {
-            throw v3 ? v3Error(400, "bad_request", "Bad request", "file field missing")
-                    : new JaException("upload refused", "file field missing");
+            throw JaException.problem(400, "bad_request", "Bad request", "file field missing");
         }
 
         String folderName = param(request, "folder");
         if (folderName.isBlank()) {
-            throw v3 ? v3Error(400, "bad_request", "Bad request", "folder missing")
-                    : new JaException("upload refused", "folder missing");
+            throw JaException.problem(400, "bad_request", "Bad request", "folder missing");
         }
         AdapterConfig.UploadFolder folder = config.uploadFolders.get(folderName);
         if (folder == null || folder.dir == null || folder.dir.isBlank()) {
-            throw v3 ? v3Error(400, "bad_request", "Bad request", "folder " + folderName + " is not configured")
-                    : new JaException("upload refused", "folder " + folderName + " is not configured");
+            throw JaException.problem(400, "bad_request", "Bad request", "folder " + folderName + " is not configured");
         }
         Path dir = Path.of(folder.dir);
         if (!Files.isDirectory(dir)) {
-            throw v3 ? v3Error(500, "server_error", "Server error", "folder directory missing on disk: " + folder.dir)
-                    : new JaException("upload refused", "folder directory missing on disk: " + folder.dir);
+            throw JaException.problem(500, "server_error", "Server error", "folder directory missing on disk: " + folder.dir);
         }
 
         String typeName = param(request, "type");
@@ -80,21 +70,18 @@ public final class UploadHandler {
         }
         AdapterConfig.UploadType type = config.uploadTypes.get(typeName);
         if (type == null) {
-            throw v3 ? v3Error(415, "unsupported_type", "Unsupported type", "upload type is not configured: " + typeName)
-                    : new JaException("upload refused", "upload type is not configured: " + typeName);
+            throw JaException.problem(415, "unsupported_type", "Unsupported type", "upload type is not configured: " + typeName);
         }
 
         long size = filePart.getSize();
         if (type.maxSize > 0 && size > type.maxSize) {
-            throw v3 ? v3Error(413, "too_large", "Upload too large", "file is " + size + " bytes, max " + type.maxSize)
-                    : new JaException("upload refused", "file is " + size + " bytes, max " + type.maxSize);
+            throw JaException.problem(413, "too_large", "Upload too large", "file is " + size + " bytes, max " + type.maxSize);
         }
 
         String originalName = filePart.getSubmittedFileName() == null ? "" : filePart.getSubmittedFileName();
         String extension = extensionOf(originalName).toLowerCase(Locale.ROOT);
         if (extension.isBlank() || !containsIgnoreCase(type.extensions, extension)) {
-            throw v3 ? v3Error(415, "unsupported_type", "Unsupported type", "extension " + extension + " not allowed")
-                    : new JaException("upload refused", "extension " + extension + " not allowed");
+            throw JaException.problem(415, "unsupported_type", "Unsupported type", "extension " + extension + " not allowed");
         }
 
         Path temp = null;
@@ -106,23 +93,20 @@ public final class UploadHandler {
 
             String mime = detectMime(temp);
             if (mime == null || mime.isBlank() || !containsIgnoreCase(type.mimeTypes, mime)) {
-                throw v3 ? v3Error(415, "unsupported_type", "Unsupported type", "mime type " + String.valueOf(mime) + " not allowed")
-                        : new JaException("upload refused", "mime type " + String.valueOf(mime) + " not allowed");
+                throw JaException.problem(415, "unsupported_type", "Unsupported type", "mime type " + String.valueOf(mime) + " not allowed");
             }
 
             boolean needsImageCheck = type.maxWidth > 0 || type.maxHeight > 0 || mime.toLowerCase(Locale.ROOT).startsWith("image/");
             if (needsImageCheck) {
                 BufferedImage image = ImageIO.read(temp.toFile());
                 if (image == null) {
-                    throw v3 ? v3Error(415, "unsupported_type", "Unsupported type", "file does not decode as an image")
-                            : new JaException("upload refused", "file does not decode as an image");
+                    throw JaException.problem(415, "unsupported_type", "Unsupported type", "file does not decode as an image");
                 }
                 int width = image.getWidth();
                 int height = image.getHeight();
                 if ((type.maxWidth > 0 && width > type.maxWidth) || (type.maxHeight > 0 && height > type.maxHeight)) {
                     // The contract maps an over-limit image to 413 too_large, like an oversize file.
-                    throw v3 ? v3Error(413, "too_large", "Upload too large", "image is " + width + "x" + height + ", max " + type.maxWidth + "x" + type.maxHeight)
-                            : new JaException("upload refused", "image is " + width + "x" + height + ", max " + type.maxWidth + "x" + type.maxHeight);
+                    throw JaException.problem(413, "too_large", "Upload too large", "image is " + width + "x" + height + ", max " + type.maxWidth + "x" + type.maxHeight);
                 }
             }
 
@@ -143,39 +127,31 @@ public final class UploadHandler {
                 String base = folder.url.endsWith("/") ? folder.url.substring(0, folder.url.length() - 1) : folder.url;
                 data.put("url", base + "/" + storedName);
             }
-            if (v3) {
-                // Upload tracking (contract B.9): record the row before
-                // answering, so a tracked file never exists without its row.
-                // A recording failure deletes the file just stored and
-                // answers 500. A sweep failure is logged and never fails the
-                // upload.
-                if (UploadTracking.configured(config)) {
-                    String trackedPath = folderName + "/" + storedName;
-                    data.put("path", trackedPath);
+            // Upload tracking (contract B.9): record the row before
+            // answering, so a tracked file never exists without its row.
+            // A recording failure deletes the file just stored and
+            // answers 500. A sweep failure is logged and never fails the
+            // upload.
+            if (UploadTracking.configured(config)) {
+                String trackedPath = folderName + "/" + storedName;
+                data.put("path", trackedPath);
+                try {
+                    recordUpload(trackedPath);
+                } catch (Exception e) {
                     try {
-                        recordUpload(trackedPath);
-                    } catch (Exception e) {
-                        try {
-                            Files.deleteIfExists(target);
-                        } catch (IOException ignored) {
-                            // The 500 below is what the client sees.
-                        }
-                        throw v3Error(500, "server_error", "Server error", "recording the upload failed: " + e.getMessage());
+                        Files.deleteIfExists(target);
+                    } catch (IOException ignored) {
+                        // The 500 below is what the client sees.
                     }
-                    sweepUploads();
+                    throw JaException.problem(500, "server_error", "Server error", "recording the upload failed: " + e.getMessage());
                 }
-                return data;
+                sweepUploads();
             }
-
-            Map<String, Object> out = new LinkedHashMap<>();
-            out.put("code", 1);
-            out.put("data", data);
-            return out;
+            return data;
         } catch (JaException e) {
             throw e;
         } catch (Exception e) {
-            throw v3 ? v3Error(500, "server_error", "Server error", "storing the uploaded file failed: " + e.getMessage())
-                    : new JaException("server error", "storing the uploaded file failed: " + e.getMessage(), 500);
+            throw JaException.problem(500, "server_error", "Server error", "storing the uploaded file failed: " + e.getMessage());
         } finally {
             if (temp != null) {
                 try {
@@ -247,13 +223,13 @@ public final class UploadHandler {
             for (String trackedPath : paths) {
                 Path resolved = resolveUploadPath(trackedPath);
                 if (resolved == null) {
-                    HttpSupport.log(config, "v3 upload sweep skipped a path outside the upload folders", trackedPath);
+                    HttpSupport.log(config, "upload sweep skipped a path outside the upload folders", trackedPath);
                     continue;
                 }
                 try {
                     Files.deleteIfExists(resolved);
                 } catch (Exception e) {
-                    HttpSupport.log(config, "v3 upload sweep could not delete a file", trackedPath + ": " + e.getMessage());
+                    HttpSupport.log(config, "upload sweep could not delete a file", trackedPath + ": " + e.getMessage());
                     continue;
                 }
                 try (Connection conn = ConnectionSources.open(host);
@@ -264,7 +240,7 @@ public final class UploadHandler {
                 }
             }
         } catch (Exception e) {
-            HttpSupport.log(config, "v3 upload sweep failed", e.getMessage());
+            HttpSupport.log(config, "upload sweep failed", e.getMessage());
         }
     }
 
@@ -275,7 +251,7 @@ public final class UploadHandler {
         }
         AdapterConfig.HostConfig host = config.hosts.get(config.uploadTrackingConnection);
         if (host == null) {
-            throw JaException.v3(500, "server_error", "Server error",
+            throw JaException.problem(500, "server_error", "Server error",
                     "uploads tracking connection is not configured");
         }
         return host;
@@ -316,11 +292,10 @@ public final class UploadHandler {
         return target;
     }
 
-    private void authorizeUpload(HttpServletRequest request, boolean v3) {
+    private void authorizeUpload(HttpServletRequest request) {
         if (auth == null) {
             HttpSupport.log(config, "auth hook is not configured; uploads are refused", null);
-            throw v3 ? v3Error(403, "forbidden", "Forbidden", "auth hook is not configured")
-                    : new JaException("unauthorized", "auth hook is not configured; uploads are refused");
+            throw JaException.problem(403, "forbidden", "Forbidden", "auth hook is not configured");
         }
         Map<String, Object> context = new LinkedHashMap<>();
         context.put("method", "POST");
@@ -335,23 +310,17 @@ public final class UploadHandler {
             decision = auth.authorize(context, request);
         } catch (RuntimeException e) {
             HttpSupport.log(config, "auth hook threw for upload", e.getMessage());
-            throw v3 ? v3Error(403, "forbidden", "Forbidden", "auth hook threw: " + e.getMessage())
-                    : new JaException("unauthorized", "auth hook threw: " + e.getMessage());
+            throw JaException.problem(403, "forbidden", "Forbidden", "auth hook threw: " + e.getMessage());
         }
         if (decision == AuthResult.ALLOW) {
             return;
         }
         if (decision == AuthResult.UNAUTHENTICATED) {
-            throw v3 ? v3Error(401, "unauthenticated", "Unauthenticated", "auth hook reported no identity")
-                    : new JaException("unauthorized", "auth hook reported no identity");
+            throw JaException.problem(401, "unauthenticated", "Unauthenticated", "auth hook reported no identity");
         }
-        throw v3 ? v3Error(403, "forbidden", "Forbidden", "auth hook denied the upload")
-                : new JaException("unauthorized", "auth hook denied the upload");
+        throw JaException.problem(403, "forbidden", "Forbidden", "auth hook denied the upload");
     }
 
-    private static JaException v3Error(int status, String code, String title, String detail) {
-        return JaException.v3(status, code, title, detail);
-    }
 
     static String detectMime(Path file) throws IOException {
         byte[] bytes;
