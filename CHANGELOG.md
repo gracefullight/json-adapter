@@ -24,6 +24,11 @@
   v2-only handling of PUT/DELETE are deleted, together with their tests.
   HTTP methods that only v2 accepted now get the remaining protocol's
   answer (`405 wrong_method` on the query endpoint).
+* Classic ASP adapter: the legacy v2 protocol is removed. Requests with
+  `X-JA-Version: 2` (or any present value other than `3`) now answer
+  `400 bad_request`; a missing header or `X-JA-Version: 3` is served
+  exactly as before. The v2 engine, the `ja_type`/`ja_param`/`ja_filter`/
+  `ja_host` parsing, the v2 envelopes and the v2 upload flow are gone.
 
 * The legacy v2 protocol in the JSP adapter (`src/adapters/jsp/`): the v2
   engine, the `ja_type`/`ja_param`/`ja_filter`/`ja_host` request shape, the
@@ -110,6 +115,29 @@ to the promise API before the server is upgraded, or stay on 3.3.0.
   example queries such as `v3GetUser` to `getUser`, and deploy the promise
   API client before upgrading the server; deployed 2.x pages must move to
   the promise API before the server is upgraded, or stay on 3.3.0.
+* Classic ASP adapter: the configuration moved to the top level. Every
+  setting that lived in the nested block (`connections`, the separate
+  queries dictionary, `query_manifest`, `query_timeout`, tracking) now
+  sits at the top level under its existing key name, and `queries` carries
+  the former nested meaning. The config helpers lost their mark
+  (`JaV3QueryDef` -> `JaQueryDef`, `JaV3ConnectionDef` -> `JaConnectionDef`,
+  `JaV3ServerParams` -> `JaServerParams`, `JaV3ArrayParams` ->
+  `JaArrayParams`, `JaV3Keyset` -> `JaKeyset`, `JaV3KeysetColumn` ->
+  `JaKeysetColumn`, `JaV3QueryTimeout` -> `JaQueryTimeout`), and the
+  include files/handlers were renamed to match (`ja_v3_db.asp` ->
+  `ja_db_engine.asp`, `ja_v3.asp` -> `ja_query.asp`, `ja_upload_v3.asp` ->
+  `ja_upload.asp`). The old shape is not read: a leftover nested block, the
+  old separate queries dictionary, `hosts`/`default_host`, and each renamed
+  helper call are reported by the configuration check in plain words and
+  refused like any other configuration problem.
+
+  Upgrade note (Classic ASP): move every entry of the nested block to the
+  top level of the dictionary `JaConfig` returns (keep each key name;
+  rename the separate queries dictionary to `queries` and rebuild its
+  entries with the unmarked helpers above), delete `hosts`,
+  `default_host` and the 2.x query definitions, and replace any remaining
+  `JaV3*` helper call with its unmarked name. Deployed 2.x pages must move
+  to the promise API before the server is upgraded, or stay on 3.3.0.
 
 * The demo site under `site/` now highlights its code with
   `@tanstack/highlight` (1.2.12, a devDependency used only by the site

@@ -205,7 +205,7 @@ fixture's auth header. Per adapter:
   ```
 
   The `manifest-only` mode (arguments four and five: the manifest path and
-  the mode) emits no inline v3 queries and points `query_manifest` at the
+  the mode) emits no inline queries and points `query_manifest` at the
   shared manifest beside `config.asp` — copy `conformance/manifest.json`
   there as shown, so the deployed ASP adapter reads the same file the
   in-process harnesses load. Without `manifest-only` the generator emits
@@ -349,7 +349,7 @@ same behaviours statically. The keyset cases (115–130) run the same way
 — they are the IIS coverage for the ASP keyset change (the
 `after`-presence dispatch, the hand-rolled base64url cursor codec, the
 portable condition bound through the extra-values channel, and
-JaV3KeysetProblems in the configuration check). The request-id and
+JaKeysetProblems in the configuration check). The request-id and
 time-limit cases (131–137) run the same way; a real time limit cannot
 be exercised through the ch-werner SQLite ODBC driver (it accepts
 `CommandTimeout` but does not enforce it — verified by hand with a

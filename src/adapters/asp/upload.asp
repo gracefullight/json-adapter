@@ -18,15 +18,11 @@ Response.CodePage = 65001
 <!--#include file="inc/ja_upload_helpers.asp"-->
 <!--#include file="inc/ja_upload_image.asp"-->
 <!--#include file="inc/ja_upload_multipart.asp"-->
-<!--#include file="inc/ja_db_helpers.asp"-->
 <!--#include file="inc/ja_db_filters.asp"-->
 <!--#include file="inc/ja_db_exec.asp"-->
-<!--#include file="inc/ja_db_paging.asp"-->
-<!--#include file="inc/ja_db.asp"-->
-<!--#include file="inc/ja_v3.asp"-->
-<!--#include file="inc/ja_v3_db.asp"-->
+<!--#include file="inc/ja_query.asp"-->
+<!--#include file="inc/ja_db_engine.asp"-->
 <!--#include file="inc/ja_upload.asp"-->
-<!--#include file="inc/ja_upload_v3.asp"-->
 <!--#include file="config.asp"-->
 <%
 Dim cfg, method, result, errDetail, versionProblem
@@ -37,7 +33,7 @@ If Err.Number <> 0 Then
     errDetail = Err.Description
     Err.Clear
     On Error GoTo 0
-    JaSendJson 500, JaErrorBody(Nothing, "server error", "config load failed: " & errDetail)
+    JaSendProblem 500, JaProblemBody(Nothing, 500, "server_error", "Server error", "config load failed: " & errDetail)
     Response.End
 End If
 On Error GoTo 0
@@ -51,33 +47,7 @@ If Not versionProblem Is Nothing Then
     Response.End
 End If
 
-If JaIsV3Request() Then
-    JaResolveRequestId cfg
-    On Error Resume Next
-    Set result = JaHandleUploadV3(cfg)
-    If Err.Number <> 0 Then
-        errDetail = Err.Description
-        Err.Clear
-        On Error GoTo 0
-        JaLog cfg, "v3 upload unhandled exception", errDetail
-        JaSendProblem 500, JaProblemBody(cfg, 500, "server_error", "Server error", errDetail)
-        Response.End
-    End If
-    On Error GoTo 0
-    If CInt(result("status")) >= 400 Then
-        JaSendProblem CInt(result("status")), result("body")
-    Else
-        JaSendJson CInt(result("status")), result("body")
-    End If
-    Response.End
-End If
-
-' v2 path (X-JA-Version: 2): unchanged.
-If method <> "POST" Then
-    JaSendJson 405, JaErrorBody(cfg, "method not allowed", "upload.asp got " & method)
-    Response.End
-End If
-
+JaResolveRequestId cfg
 On Error Resume Next
 Set result = JaHandleUpload(cfg)
 If Err.Number <> 0 Then
@@ -85,10 +55,13 @@ If Err.Number <> 0 Then
     Err.Clear
     On Error GoTo 0
     JaLog cfg, "upload unhandled exception", errDetail
-    JaSendJson 500, JaErrorBody(cfg, "server error", errDetail)
+    JaSendProblem 500, JaProblemBody(cfg, 500, "server_error", "Server error", errDetail)
     Response.End
 End If
 On Error GoTo 0
-
-JaSendJson CInt(result("status")), result("body")
+If CInt(result("status")) >= 400 Then
+    JaSendProblem CInt(result("status")), result("body")
+Else
+    JaSendJson CInt(result("status")), result("body")
+End If
 %>

@@ -1,26 +1,6 @@
 <%
 ' Filter building and execution helpers.
 
-Function JaSignOperator(signValue)
-    Dim s
-    s = LCase(CStr(signValue))
-    Select Case s
-        Case "eq": JaSignOperator = "="
-        Case "ne": JaSignOperator = "<>"
-        Case "lt": JaSignOperator = "<"
-        Case "le": JaSignOperator = "<="
-        Case "gt": JaSignOperator = ">"
-        Case "ge": JaSignOperator = ">="
-        Case "like": JaSignOperator = "LIKE"
-        Case "in": JaSignOperator = "IN"
-        Case "i": JaSignOperator = "IN"
-        Case "notin": JaSignOperator = "NOT IN"
-        Case "ni": JaSignOperator = "NOT IN"
-        Case "btw": JaSignOperator = "BETWEEN"
-        Case "between": JaSignOperator = "BETWEEN"
-        Case Else: JaSignOperator = ""
-    End Select
-End Function
 
 Function JaIsAllowedColumn(columnName, allowed)
     Dim i
@@ -42,140 +22,6 @@ Function JaColumnNameValid(columnName)
     JaColumnNameValid = re.Test(CStr(columnName))
 End Function
 
-Function JaBuildFilters(queryDef, filtersDict, config)
-    Dim res, values, parts, i, filter, col, signVal, op, allowed, maxIn
-    Dim valueRaw, fmt, arrValues, count
-    Set res = Server.CreateObject("Scripting.Dictionary")
-    res.Add "error", ""
-    res.Add "fragment", "1 = 1"
-    Set values = Server.CreateObject("Scripting.Dictionary")
-    values.Add "__count", 0
-    res.Add "values", values
-    Set parts = Server.CreateObject("Scripting.Dictionary")
-    parts.Add "__count", 0
-
-    maxIn = 100
-    If config.Exists("filters") Then
-        If config("filters").Exists("max_in_values") Then
-            maxIn = CInt(config("filters")("max_in_values"))
-            If maxIn < 1 Then maxIn = 1
-        End If
-    End If
-
-    allowed = Empty
-    If queryDef.Exists("filters") Then allowed = queryDef("filters")
-
-    For i = 0 To CInt(filtersDict.Count) - 1
-        If Not filtersDict.Exists(CStr(i)) Then
-            res("error") = "filter entry missing"
-            Set JaBuildFilters = res
-            Exit Function
-        End If
-        JaAssign filter, filtersDict(CStr(i))
-        If Not JaIsDict(filter) Then
-            res("error") = "filter entry is not an object"
-            Set JaBuildFilters = res
-            Exit Function
-        End If
-
-        col = JaToString(JaDictGet(filter, "column", ""))
-        signVal = JaToString(JaDictGet(filter, "sign", ""))
-        JaAssign valueRaw, JaDictGet(filter, "value", "")
-        fmt = JaToString(JaDictGet(filter, "format", ""))
-
-        If col = "" Or signVal = "" Then
-            res("error") = "column or sign missing"
-            Set JaBuildFilters = res
-            Exit Function
-        End If
-        If Not JaIsAllowedColumn(col, allowed) Or Not JaColumnNameValid(col) Then
-            res("error") = "column " & col & " not allowed"
-            Set JaBuildFilters = res
-            Exit Function
-        End If
-
-        op = JaSignOperator(signVal)
-        If op = "" Then
-            res("error") = "sign " & signVal & " not allowed"
-            Set JaBuildFilters = res
-            Exit Function
-        End If
-
-        Set arrValues = Server.CreateObject("Scripting.Dictionary")
-        arrValues.Add "__count", 0
-
-        If op = "BETWEEN" Then
-            If Not JaIsArrayLike(valueRaw) Then
-                res("error") = "BETWEEN needs exactly 2 values"
-                Set JaBuildFilters = res
-                Exit Function
-            End If
-            If Not JaCollectScalarArray(valueRaw, arrValues) Then
-                res("error") = "filter values must be scalar"
-                Set JaBuildFilters = res
-                Exit Function
-            End If
-            If CInt(arrValues("__count")) <> 2 Then
-                res("error") = "BETWEEN needs exactly 2 values"
-                Set JaBuildFilters = res
-                Exit Function
-            End If
-        ElseIf op = "IN" Or op = "NOT IN" Then
-            If Not JaIsArrayLike(valueRaw) Then
-                res("error") = "IN list must hold 1 to " & maxIn & " values"
-                Set JaBuildFilters = res
-                Exit Function
-            End If
-            If Not JaCollectScalarArray(valueRaw, arrValues) Then
-                res("error") = "filter values must be scalar"
-                Set JaBuildFilters = res
-                Exit Function
-            End If
-            count = CInt(arrValues("__count"))
-            If count < 1 Or count > maxIn Then
-                res("error") = "IN list must hold 1 to " & maxIn & " values"
-                Set JaBuildFilters = res
-                Exit Function
-            End If
-        Else
-            If Not JaIsScalar(valueRaw) Then
-                res("error") = "value must be scalar"
-                Set JaBuildFilters = res
-                Exit Function
-            End If
-            arrValues.Add "0", valueRaw
-            arrValues("__count") = 1
-        End If
-
-        JaApplyDateFormat arrValues, fmt
-
-        Dim clause, n, j
-        n = CInt(arrValues("__count"))
-        If op = "BETWEEN" Then
-            clause = col & " BETWEEN ? AND ?"
-        ElseIf op = "IN" Or op = "NOT IN" Then
-            clause = col & " " & op & " (" & JaPlaceholders(n) & ")"
-        Else
-            clause = col & " " & op & " ?"
-        End If
-
-        parts.Add CStr(parts("__count")), clause
-        parts("__count") = CInt(parts("__count")) + 1
-
-        For j = 0 To n - 1
-            values.Add CStr(values("__count")), arrValues(CStr(j))
-            values("__count") = CInt(values("__count")) + 1
-        Next
-    Next
-
-    If CInt(parts("__count")) = 0 Then
-        res("fragment") = "1 = 1"
-    Else
-        res("fragment") = JaJoinParts(parts, " AND ")
-    End If
-
-    Set JaBuildFilters = res
-End Function
 
 Function JaIsArrayLike(v)
     JaIsArrayLike = False
@@ -231,31 +77,8 @@ Function JaCollectScalarArray(raw, outDict)
     End If
 End Function
 
-Sub JaApplyDateFormat(arrValues, fmt)
-    If UCase(CStr(fmt)) <> "DATE" Then Exit Sub
-    Dim i, v, dt
-    For i = 0 To CInt(arrValues("__count")) - 1
-        JaAssign v, arrValues(CStr(i))
-        If IsDate(v) Then
-            arrValues.Remove CStr(i)
-            arrValues.Add CStr(i), JaFormatDateYmd(CDate(v))
-        ElseIf IsStringLike(v) Then
-            If CStr(v) <> "" And IsDate(CStr(v)) Then
-                dt = CDate(CStr(v))
-                arrValues.Remove CStr(i)
-                arrValues.Add CStr(i), JaFormatDateYmd(dt)
-            End If
-        End If
-    Next
-End Sub
 
-Function IsStringLike(v)
-    IsStringLike = (VarType(v) = vbString)
-End Function
 
-Function JaFormatDateYmd(d)
-    JaFormatDateYmd = Year(d) & "-" & Right("0" & Month(d), 2) & "-" & Right("0" & Day(d), 2)
-End Function
 
 Function JaPlaceholders(n)
     Dim i, s
@@ -276,4 +99,83 @@ Function JaJoinParts(parts, sep)
     Next
     JaJoinParts = s
 End Function
+
+Function JaIsScalar(v)
+    If IsObject(v) Then
+        JaIsScalar = False
+    ElseIf IsArray(v) Then
+        JaIsScalar = False
+    Else
+        JaIsScalar = True
+    End If
+End Function
+
+Function JaIsNumericToken(tok)
+    Dim re
+    Set re = New RegExp
+    re.Pattern = "^[0-9]+$"
+    re.Global = False
+    JaIsNumericToken = re.Test(CStr(tok))
+End Function
+
+Function JaIntParam(value, defaultValue)
+    If IsEmpty(value) Or IsNull(value) Then
+        JaIntParam = defaultValue
+        Exit Function
+    End If
+    If VarType(value) = vbInteger Or VarType(value) = vbLong Or VarType(value) = vbByte Then
+        JaIntParam = CLng(value)
+        Exit Function
+    End If
+    If VarType(value) = vbDouble Or VarType(value) = vbSingle Or VarType(value) = vbCurrency Or VarType(value) = vbDecimal Then
+        JaIntParam = CLng(value)
+        Exit Function
+    End If
+    Dim s
+    s = Trim(CStr(value))
+    Dim re
+    Set re = New RegExp
+    re.Pattern = "^[0-9]+$"
+    re.Global = False
+    If re.Test(s) Then
+        On Error Resume Next
+        JaIntParam = CLng(s)
+        If Err.Number <> 0 Then
+            Err.Clear
+            JaIntParam = defaultValue
+        End If
+        On Error GoTo 0
+    Else
+        JaIntParam = defaultValue
+    End If
+End Function
+
+Function JaCountSubstring(s, needle)
+    Dim count, pos
+    count = 0
+    pos = 1
+    Do
+        pos = InStr(pos, s, needle)
+        If pos = 0 Then Exit Do
+        count = count + 1
+        pos = pos + Len(needle)
+    Loop
+    JaCountSubstring = count
+End Function
+
+Function JaRTrimSemicolon(s)
+    Dim out
+    out = CStr(s)
+    Do While Len(out) > 0
+        Dim lastCh
+        lastCh = Right(out, 1)
+        If lastCh = ";" Or lastCh = " " Or lastCh = vbTab Or lastCh = vbCr Or lastCh = vbLf Then
+            out = Left(out, Len(out) - 1)
+        Else
+            Exit Do
+        End If
+    Loop
+    JaRTrimSemicolon = out
+End Function
+
 %>
