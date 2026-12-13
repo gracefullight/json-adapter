@@ -273,10 +273,20 @@ function Invoke-ExpressInstall {
     $mediaSetup = Join-Path $mediaDir 'setup.exe'
     if (-not (Test-Path $mediaSetup)) {
         Write-Host "downloading Express media (bootstrapper /ACTION=Download)..."
-        & $bootExe /quiet /ACTION=Download "/MEDIAPATH=$mediaDir" /MEDIATYPE=Core /Language=EN
+        & $bootExe /quiet /ACTION=Download "/MEDIAPATH=`"$mediaDir`"" /MEDIATYPE=Core /Language=EN
         Write-Host "media download exit: $LASTEXITCODE"
         if (-not (Test-Path $mediaSetup)) {
-            throw "Express media download produced no setup.exe under $mediaDir; see $setupLog"
+            # The bootstrapper logs under %TEMP%\SQLServer2022*; surface
+            # the newest lines so a silent no-op download is diagnosable.
+            $bootLogs = Get-ChildItem (Join-Path $env:TEMP 'SQLServer2022*') -Recurse -Filter '*.log' -ErrorAction SilentlyContinue |
+                Sort-Object LastWriteTime -Descending | Select-Object -First 3
+            foreach ($blog in $bootLogs) {
+                Write-Host "--- tail of $($blog.FullName) ---"
+                Get-Content $blog.FullName -Tail 25 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_ }
+            }
+            Write-Host "media dir contents:"
+            Get-ChildItem $mediaDir -Recurse -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  $($_.FullName) ($($_.Length) bytes)" }
+            throw "Express media download produced no setup.exe under $mediaDir; see the bootstrapper log tail above"
         }
     }
     $setupExe = Get-ChildItem $mediaDir -Recurse -Filter 'setup.exe' -ErrorAction SilentlyContinue |
