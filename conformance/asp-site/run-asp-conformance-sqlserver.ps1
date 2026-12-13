@@ -216,6 +216,16 @@ function Invoke-ExpressInstall {
     }
     Get-ChildItem $installLogDir -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  install log: $($_.FullName) ($($_.Length) bytes)" }
     if ($installProc.ExitCode -ne 0) {
+        foreach ($logName in @('Summary.txt', 'Detail.txt')) {
+            $logPath = Join-Path $installLogDir $logName
+            if (Test-Path $logPath) {
+                Write-Host "--- tail of $logPath ---
+"
+                Get-Content $logPath -Tail 60 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_ }
+            }
+        }
+        $svcNow = Get-Service -Name 'MSSQL$SQLEXPRESS' -ErrorAction SilentlyContinue
+        if ($svcNow) { Write-Host "service MSSQL`$SQLEXPRESS after failed install: $($svcNow.Status)" }
         throw "Express SQLEXPRESS install failed (exit $($installProc.ExitCode)); logs under $installLogDir and the setup output above"
     }
     Write-Host "Express SQLEXPRESS installed."
@@ -235,7 +245,18 @@ try {
     # whose SQLEXPRESS already responds skips the install entirely.
     if (-not (Test-SqlServerConnection -Database master -Attempts 3)) {
         Write-Host "SQLEXPRESS not answering; installing pinned SQL Server 2022 Express (SQLEXPRESS)"
-        Invoke-ExpressInstall -WorkDir $WorkDir
+        try {
+            Invoke-ExpressInstall -WorkDir $WorkDir
+        } catch {
+            # A setup timeout can still leave a working engine behind;
+            # probe before declaring the install failed.
+            Write-Host "install reported failure ($($_.Exception.Message)); probing for a usable SQLEXPRESS anyway"
+            if (-not (Test-SqlServerConnection -Database master -Attempts 30)) {
+                Write-SqlServerDiagnostics -Since $runStart
+                throw
+            }
+            Write-Host "SQLEXPRESS answers despite the install report; continuing"
+        }
         if (-not (Test-SqlServerConnection -Database master -Attempts 30)) {
             Write-SqlServerDiagnostics -Since $runStart
             throw "SQLEXPRESS installed but does not answer connections after bounded retries; see diagnostics above."
