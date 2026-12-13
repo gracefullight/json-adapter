@@ -169,7 +169,7 @@ export interface TypedJsonAdapter<
 }
 
 /**
- * Binds the untyped v3 functions to a generated query table
+ * Binds the untyped functions to a generated query table
  * (`JsonAdapterQueries` from `json-adapter-gen-types`): the returned
  * client's `query`, `mutate`, `batch`, `queryAll` and `where` accept only
  * declared names, require declared parameters and reject unknown ones at

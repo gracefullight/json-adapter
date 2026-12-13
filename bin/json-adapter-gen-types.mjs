@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Generates a TypeScript declaration from a JsonAdapter v3 query manifest
+// Generates a TypeScript declaration from a JsonAdapter query manifest
 // (contract B.3.2/B.3.3): one entry per query with its kind, its client
 // parameter names (server parameters excluded, array parameters typed as
 // arrays), whether it accepts filters and which columns, whether it
@@ -17,7 +17,7 @@
 // query does not declare.
 //
 // The declaration exports one interface, `JsonAdapterQueries`, consumed by
-// the typed client entry point in src/v3 (createTypedClient). Field names
+// the typed client entry point in src/typed.ts (createTypedClient). Field names
 // that are not valid identifiers are quoted; no field name is ever dropped.
 
 import { readFileSync, writeFileSync } from 'node:fs';

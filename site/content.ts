@@ -347,7 +347,7 @@ export const en: LocaleContent = {
     "SELECT id, name, age, status FROM users WHERE {filters} ORDER BY id", _
     Array(), Array("id", "name", "age", "status"))`,
     footer:
-      'Every adapter validates its v3 definitions ahead of requests (the configuration check reports each problem as a plain sentence). Deploy the client and the server files together: an old 2.x client against a new server receives v3 responses.',
+      'Every adapter validates its query definitions ahead of requests (the configuration check reports each problem as a plain sentence). Deploy the client and the server files together.',
   },
 };
 
@@ -396,7 +396,7 @@ export const ko: LocaleContent = {
     "SELECT id, name, age, status FROM users WHERE {filters} ORDER BY id", _
     Array(), Array("id", "name", "age", "status"))`,
     footer:
-      '모든 어댑터는 요청 전에 v3 정의를 검증합니다(설정 검사가 문제마다 평문으로 보고합니다). 클라이언트와 서버 파일을 함께 배포하세요. 새 서버에 옛 2.x 클라이언트를 쓰면 v3 응답을 받습니다.',
+      '모든 어댑터는 요청 전에 쿼리 정의를 검증합니다(설정 검사가 문제마다 평문으로 보고합니다). 클라이언트와 서버 파일을 함께 배포하세요.',
   },
 };
 

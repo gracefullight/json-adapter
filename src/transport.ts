@@ -12,7 +12,7 @@ import {
   resolveHeaders,
 } from './settings';
 
-/** Every v3 request carries this header. */
+/** Every request carries this header. */
 export const VERSION_HEADER = { 'X-JA-Version': '3' };
 
 /** The request-id header name, both directions (contract B.8). */
@@ -61,7 +61,7 @@ interface TransportOptions {
 }
 
 /**
- * send performs one v3 request and resolves with the parsed JSON body.
+ * send performs one request and resolves with the parsed JSON body.
  * Any failure rejects with a JsonAdapterError: HTTP errors carry the
  * problem details, transport failures use status 0.
  */

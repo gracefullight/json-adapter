@@ -1,5 +1,5 @@
 /**
- * JsonAdapterError is the rejection type of every v3 call.
+ * JsonAdapterError is the rejection type of every call.
  *
  * A non-2xx response fills status, code, title and detail from the
  * RFC 9457 problem details body and keeps the Response in `response`.

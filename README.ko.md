@@ -12,23 +12,10 @@
   실행할 수 있는 최소 PHP + SQLite 사이트입니다.
 
 - [설치](#설치)
-- [3.0 API](#30-api)
+- [API](#api)
 - [2.x에서 옮기기](#2x에서-옮기기)
 - [바로 쓰기](#바로-쓰기)
 - [요청이 향하는 경로](#요청이-향하는-경로)
-- [API](#api)
-  - [db.get](#dbget)
-  - [db.post](#dbpost)
-  - [db.put](#dbput)
-  - [db.delete](#dbdelete)
-  - [db.filter](#dbfilter)
-  - [db.promise](#dbpromise)
-  - [db.file.upload](#dbfileupload)
-  - [db.fill](#dbfill)
-  - [db.format.innerJoin](#dbformatinnerjoin)
-  - [db.setLogLevel / db.getLogLevel](#dbsetloglevel--dbgetloglevel)
-  - [db.debug / db.log](#dbdebug--dblog)
-- [deferred 객체](#deferred-객체)
 - [요청 규격](#요청-규격)
 - [백엔드 어댑터](#백엔드-어댑터)
 - [브라우저 지원](#브라우저-지원)
@@ -45,8 +32,8 @@
 * 템플릿 엔진과 함께라면 더 빠른 개발 속도를 낼 수 있습니다.
 * Mybatis의 형식을 차용해 XML에 쿼리만 넣고 JS의 메소드 호출하면 됩니다.
 
-JsonAdapter 2.0은 jQuery를 요구하지 않습니다. 요청은 `fetch`와 native promise로
-처리되고, public API의 jQuery-style 모양은 그대로 유지했습니다.
+JsonAdapter는 jQuery를 요구하지 않습니다. 요청은 `fetch`와 native promise로
+처리됩니다.
 
 ## 설치
 
@@ -70,7 +57,7 @@ ESM / 번들러:
 import * as db from '@gracefullight/json-adapter';
 
 // 필요한 메소드만 가져와도 됩니다
-import { get, filter } from '@gracefullight/json-adapter';
+import { query, mutate } from '@gracefullight/json-adapter';
 ```
 
 CommonJS:
@@ -97,12 +84,12 @@ CDN 빌드도 같은 방식으로 동작하지만, 요청 경로는 스크립트
 정해집니다([요청이 향하는 경로](#요청이-향하는-경로)). CDN에 올려두면 백엔드에
 도달할 수 없으므로 own origin에서 서빙하세요.
 
-## 3.0 API
+## API
 
-3.0 API는 backend 기본값이 된 protocol v3(`X-JA-Version: 3` 또는 헤더 없음)를 사용하는
-promise 기반 API입니다. 2.x API 옆에 나란히 있으며, 2.x는 바뀌지 않고 그대로 동작하되
-이제 v2를 유지하기 위해 `X-JA-Version: 2`를 보냅니다. 요청 규격은
-[docs/backend-contract.md](docs/backend-contract.md)의 Part B를 참고하세요.
+promise API는 backend 기본값인 protocol v3(`X-JA-Version: 3` 또는 헤더 없음)를
+말합니다. 모든 요청이 `X-JA-Version: 3`를 실으므로 업그레이드되지 않은 서버에서도
+동작합니다. 요청 규격은 [docs/backend-contract.md](docs/backend-contract.md)의
+Part B를 참고하세요.
 
 ``` js
 import * as db from '@gracefullight/json-adapter';
@@ -298,25 +285,12 @@ const filter = typed.where('listUsers', 'age', 'gte', 18); // 선언된 컬럼�
 
 ## 2.x에서 옮기기
 
-2.x API는 deprecated 되었지만 계속 지원됩니다. backend는 이제 기본으로 v3를 서빙하므로
-2.x API는 모든 요청에 `X-JA-Version: 2`를 보내 v2 동작을 유지합니다. 클라이언트 호출과
-어댑터별 서버 설정은 [docs/migration-2-to-3.md](docs/migration-2-to-3.md)를 참고하세요.
-
-**클라이언트 번들과 서버 파일은 함께 올리세요.** 서버 어댑터만 교체하고 헤더를 보내지 않는
-예전 2.x 클라이언트 번들을 그대로 두면, 이제 v3 응답을 받게 되어 페이지가 깨집니다.
-
-| 2.x | 3.0 |
-| --- | --- |
-| `db.get({ host, name, param })` | `db.query(name, params)` |
-| `db.post` / `db.put` / `db.delete` | 서버에 선언한 write 쿼리와 함께 `db.mutate(name, params)` |
-| `db.filter(col, sign, value)` 후 `db.get(...)` | `db.query(name, params, { filter: [...] })` (또는 `db.where(col, op, value)`) |
-| `db.promise.start()` / `db.promise.end()` | `Promise.all([...])` |
-| `db.file.upload({ target, folder }, cb)` | `db.upload(fileInput, { folder })` |
-| `db.debug(true)` | `db.configure({ logLevel: 'debug' })` (또는 `db.setLogLevel`) |
-
-3.0 API에는 전역 filter 큐가 없습니다: filter는 호출마다 전달합니다. 엔드포인트는
-런타임에 설정할 수 있고(`db.configure({ endpoint })`), 에러는 jQuery-style
-deferred 대신 reject됩니다.
+2.x API는 다음 3.x 릴리스에서 제거되었습니다. `db.get`/`db.post`/`db.put`/`db.delete`,
+`db.filter`, `db.promise`, `db.file.upload`, `db.fill`, `db.format.innerJoin`,
+`db.debug` 또는 `db.log`를 여전히 호출하는 페이지는 업그레이드 전에
+`db.query`/`db.mutate`/`db.upload`로 옮겨야 하고, 그렇지 않으면 3.3.0에 머물러야
+합니다. 클라이언트 호출과 어댑터별 서버 설정은
+[docs/migration-2-to-3.md](docs/migration-2-to-3.md)를 참고하세요.
 
 `db.batch(steps)`는 1~50개의 쓰기 단계를 하나의 데이터베이스 트랜잭션으로
 실행합니다: 모든 단계는 같은 연결의 쓰기 쿼리여야 하고, auth hook은 실행 전에
@@ -354,380 +328,18 @@ try {
 호출합니다. `<script>` 요소를 찾지 못하는 경우(로드 후 실행되는 번들 등)에는
 `/common/adapter`가 기본값으로 쓰입니다.
 
-이 경로를 런타임에 지정하는 옵션은 없습니다. 다른 엔드포인트를 쓰려면 모든 요청
-메소드의 두번째 인자로 url을 넘기세요.
-
-``` js
-db.get({ any: 'payload' }, 'https://api.example.com/users');
-```
-
-custom url을 사용하면 payload는 작성한 그대로 전송됩니다 — `ja_*`로 감싸지
-않고, [filter](#dbfilter) 큐도 건드리지 않습니다.
-
-3.0 API는 `db.configure({ endpoint, uploadEndpoint })`로 엔드포인트를 런타임에
-바꿀 수도 있습니다. `uploadEndpoint`를 지정하지 않으면 query 엔드포인트의 확장자를
+엔드포인트는 `db.configure({ endpoint, uploadEndpoint })`로 런타임에
+바꿀 수 있습니다. `uploadEndpoint`를 지정하지 않으면 query 엔드포인트의 확장자를
 유지한 채 유도합니다: `json_adapter.php` -> `upload.php`, `json_adapter.jsp` ->
 `upload.jsp`, `json_adapter.asp` -> `upload.asp`, .NET 라우트인 `/json_adapter` ->
 `/upload`.
 
-## API
-
-모든 요청 메소드는 [deferred](#deferred-객체)를 반환합니다.
-
-### db.get
-
-SELECT 쿼리만 실행 가능합니다.
-
-``` js
-db.get({
-  name: 'getUser',
-  param: [1, 2],
-  paging: true,
-})
-  .then(function (data, status, response) {
-    console.log(data);
-  });
-```
-
-| 옵션 | 전송 키 | 비고 |
-| --- | --- | --- |
-| `host` | `ja_host` | backend host id (멀티 DB) |
-| `name` | `ja_name` | 어댑터에 선언한 쿼리명 |
-| `param` | `ja_param[]` | positional 파라미터 |
-| `paging` | `ja_paging` | 지정했을 때만 전송: `true`면 1페이지 + 어댑터 기본 size, `{ page: 2, size: 20 }`으로 페이지와 크기를 직접 지정 |
-| `decode` | `ja_decode` | boolean일 때만 전송 |
-| `type: 'custom'` | `ja_type=getDBCust` | `getDBFunc` 대신 custom 쿼리 분기 사용 |
-
-큐에 담긴 [filter](#dbfilter)는 `ja_filter[…]`로 첨부되고 큐는 비워집니다.
-
-### db.post
-
-INSERT 쿼리만 실행 가능합니다. payload는 JSON body로 전송됩니다.
-
-``` js
-db.post({
-  name: 'insertUser',
-  param: [{ id: 1, name: 'eunkwang' }],
-})
-  .then(function (data, status, response) {
-    console.log(data);
-  });
-```
-
-`host`, `name`, `param`만 `ja_host`, `ja_name`, `ja_param`으로 나갑니다.
-`paging`, `decode`, 큐에 담긴 filter는 첨부되지 않고 filter 큐는 다음
-`get`/`put`/`delete`까지 유지됩니다.
-
-### db.put
-
-UPDATE 쿼리만 실행 가능합니다.
-
-``` js
-db.filter('code', 'eq', 7);
-
-db.put({
-  name: 'updateUser',
-  param: ['eunkwang'],
-})
-  .then(function (data, status, response) {
-    console.log(data);
-  });
-```
-
-큐에 담긴 filter는 `ja_filter`로 첨부되고 비워집니다.
-
-### db.delete
-
-DELETE 쿼리만 실행 가능합니다. payload와 filter 동작은 `db.put`과 같습니다.
-
-``` js
-db.filter('code', 'in', [1, 2]);
-
-db.delete({
-  name: 'deleteUser',
-  param: [],
-})
-  .then(function (data, status, response) {
-    console.log(data);
-  });
-```
-
-### db.filter
-
-다음 `get`, `put`, `delete`에 쓸 조건을 큐에 쌓습니다. 중첩으로 사용이 가능합니다.
-
-``` js
-db.filter('created_at', 'lt', Date.now(), 'DATE');
-db.filter('code', 'eq', code);
-db.filter('content', 'like', content);
-
-db.get({ name: 'search', param: [] });
-// 쿼리 실행 시 filter 큐는 초기화됩니다
-```
-
-``` js
-db.filter(column, sign, value, format);
-```
-
-| 인자 | 의미 |
-| --- | --- |
-| `column` | 컬럼명 |
-| `sign` | 비교 타입 (`eq`, `lt`, `gt`, `like`, `in`, `notin`, `btw` 등) |
-| `value` | 비교값; `btw`, `between`, `in`, `i`, `notin`, `ni`는 array |
-| `format` | 어댑터에 전달하는 포매팅 힌트 (예: `DATE`) |
-
-클라이언트가 검사하는 것은 array를 요구하는 sign뿐입니다: `btw`, `between`, `in`,
-`i`, `notin`, `ni`는 array가 아니면 거부합니다. 그 외의 sign은 백엔드 어댑터가
-해석합니다. `db.filter`는 인자가 잘못됐으면 `false`를 반환하고, `column`이나
-`sign`이 없으면 그냥 무시됩니다.
-
-### db.promise
-
-비동기 쿼리 결과를 하나의 콜백으로 순차적으로 반환합니다. jQuery의 `$.when`과
-같이 settles합니다.
-
-``` js
-db.promise.start();
-
-db.get({ name: 'getUser', param: [1] });
-db.get({ name: 'getPosts', param: [1] });
-db.get({ name: 'getTags', param: [1] });
-
-db.promise.end()
-  .then(function () {
-    // arguments에는 요청 수만큼 (data, status, response) triple이 들어옵니다
-    if (db.promise.result(arguments)) {
-      // 모든 트랜잭션이 성공했고 `code`가 truthy라는 뜻입니다
-    }
-
-    // parsing을 주면 같은 arguments에서 데이터 셋을 뽑습니다
-    const rows = db.promise.result(arguments, true);
-  })
-  .fail(function (response, status, cause) {
-    // 첫 실패가 session 전체를 reject합니다
-    dbLog('promise failed: ' + status);
-  });
-```
-
-| 메소드 | 용도 |
-| --- | --- |
-| `db.promise.start()` | 요청 수집 시작, session 초기화 |
-| `db.promise.end()` | session 종료, 합쳐진 deferred 반환 |
-| `db.promise.result(args)` | 모든 response에 `code`가 있으면 `true`, 아니면 `false` |
-| `db.promise.result(args, true)` | parsing한 response 배열 |
-| `db.promise.set(array)` | 직접 만든 요청으로 수집 배열을 대체 |
-
-요청이 하나인 session은 unwrapped 상태로 남습니다: `then`이
-`(data, status, response)`를 바로 받고, `result(arguments)`도 그대로 동작합니다.
-
-`db.promise.set`은 직접 만든 요청을 넘길 때 씁니다. plain promise도 허용되며
-단일 값 결과로 취급됩니다.
-
-### db.file.upload
-
-file input에서 첫번째로 선택된 파일을 multipart form data로 업로드합니다.
-`target`은 input 요소의 **id**입니다.
-
-``` js
-db.file.upload({
-  type: 'image',                              // image | video | document | excel
-  target: 'avatar',                           // file input의 id
-  folder: '/upload/doc/',                     // 필수: 업로드 대상 폴더
-  size: 30,                                   // 최대 사이즈(MB)
-  pixel: [300, 400],                          // 최대 [width, height]
-}, function (result) {
-  if (result.code) {
-    // result.data로 업로드 된 파일 정보를 받을 수 있습니다
-  } else {
-    // 어댑터가 파일을 거부했습니다
-  }
-});
-```
-
-`folder`와 `target` 둘 다 필수입니다. 하나라도 없거나 id를 찾지 못하면
-`upload parameter error`만 로그되고 콜백은 등록되지 않습니다. 콜백은 업로드
-엔드포인트가 돌려준 parsed JSON으로 실행됩니다. 실패는 콜백이 아니라 `db.log`로
-남습니다.
-
-form 필드는 `file`, `folder`, `type`, `size`, `width`, `height`입니다. `FormData`를
-쓸 수 없는 환경에서는 숨김 form을 iframe에 submit하고 그 응답을 읽어옵니다.
-
-`db.file.delete`는 존재하지만 아직 동작하지 않습니다.
-
-### db.fill
-
-key와 `name`이 일치하는 form 컨트롤에 데이터를 넣어줍니다.
-`INPUT, SELECT, CHECKBOX, RADIO, TEXTAREA` 값은 text로 기록되며 HTML로 해석되지 않습니다.
-
-``` js
-db.fill({
-  title: 'hello',
-  city: 'busan',
-  bio: 'line',
-});
-```
-
-* `input[type=radio]`, `input[type=checkbox]`: `value`가 일치하는 것만 checked되고 나머지는 그대로 둡니다.
-* 그 외 `input`, `select`, `textarea`: name을 공유하는 모든 요소의 `.value`를 설정합니다.
-* 그 외 요소(`div[name=…]` 등): text content를 설정합니다.
-
-``` js
-db.fill(data, {
-  // hook은 textarea와 form 이외의 요소에만 적용됩니다
-  summary: function (value) {
-    return Number(value) === 1 ? '11' : '22';
-  },
-});
-
-// 세번째 인자: hook만 호출하고 값은 기록하지 않습니다
-db.fill(data, hooks, true);
-```
-
-`input`, `select`에서는 hook이 호출되지 않습니다. 매칭되는 이름이 없으면 그 key는
-넘어갑니다.
-
-### db.format.innerJoin
-
-두 쿼리 결과를 해당 컬럼 기준으로 합칩니다. 처음 등장한 순서를 유지합니다.
-
-``` js
-const rows = Array.from(db.format.innerJoin(data, data2, 'id'));
-
-// [{ id: 1, name: 'a', age: 30 }, { id: 2, name: 'b' }, { id: 3, age: 40 }]
-```
-
-``` js
-db.format.innerJoin(left, right, by, select, omit);
-```
-
-| 인자 | 의미 |
-| --- | --- |
-| `left`, `right` | 합칠 두 row 배열 |
-| `by` | join 컬럼; `by` 값이 `undefined`이거나 `null`인 row는 버립니다 |
-| `select` | 남길 컬럼 목록 (선택) |
-| `omit` | 지정하면 `select`가 남길 컬럼 대신 지울 컬럼 목록이 됩니다 |
-
-같은 컬럼이 충돌하면 right쪽 값이 left를 덮습니다. 이름과 달리 merge는 한쪽에만
-있는 row도 유지합니다 — key로 join할 뿐, 양쪽 일치를 요구하지 않습니다.
-
-반환값은 internal string key를 함께 들고 있는 array입니다. plain row 배열처럼
-쓰려면 `Array.from`(또는 spread)을 거치세요.
-
-### db.setLogLevel / db.getLogLevel
-
-``` js
-db.setLogLevel('debug'); // 'debug' | 'info' | 'warn' | 'error' | 'silent'
-db.getLogLevel();        // -> 'debug'
-```
-
-로그 레벨은 내부 메시지 출력 여부를 제어합니다.
-
-| 레벨 | 포함 내용 |
-| --- | --- |
-| `debug` | 요청/응답 추적(요청 메서드와 payload)과 수동 `db.log()` 메시지 |
-| `info` | 일반 라이프사이클 메시지(예: promise 배열 설정) |
-| `warn` | 복구 가능한 문제(잘못된 파라미터 / 잘못된 로그 레벨) |
-| `error` | 실패(요청/파싱/업로드/promise 오류) |
-| `silent` | 로그 없음 |
-
-기본 레벨은 `silent`이며, debug mode를 켜기 전에는 아무것도 로그되지 않던 기존 동작을 그대로 유지합니다. `setLogLevel()`에 잘못된 값을 전달하면 무시하고 현재 레벨을 유지합니다(현재 레벨이 warn을 허용하는 경우에만 경고를 한 번 출력합니다).
-
-### db.debug / db.log
-
-``` js
-db.debug(true);     // 1, 0도 허용; 그 외 값은 무시됩니다
-db.log('hello');    // debug mode가 켜져 있을 때만 timestamp와 함께 출력
-```
-
-`db.debug()`는 deprecated 되었으며 `db.setLogLevel()` 사용을 권장합니다. `db.debug(true)`는 `debug` 레벨로 매핑되고, `db.debug(false)`는 기본 레벨로 되돌립니다. 호환성을 위해 런타임 deprecation 경고는 출력하지 않습니다. 요청과 payload는 `debug` 레벨에서 자동으로 로그됩니다.
-## deferred 객체
-
-요청은 jQuery-style deferred를 반환합니다. jQuery deferred가 아닙니다.
-
-``` js
-const request = db.get({ name: 'getUser', param: [] });
-
-request.state();          // 'pending' | 'resolved' | 'rejected'
-
-request
-  .done(function (data, status, response) {})
-  .fail(function (response, status, cause) {})
-  .always(function () {});
-
-request
-  .then(function (data, status, response) { return data; }, function (response, status, cause) {})
-  .catch(function (response, status, cause) {})
-  .finally(function () {});
-```
-
-| 핸들러 | 인자 |
-| --- | --- |
-| `done`, `then`의 첫번째 인자 | `(data, 'success', response)` |
-| `fail`, `then`의 두번째 인자, `catch` | `(response, status, cause)` |
-| `always` | fired된 outcome과 같은 triple |
-
-실패 status는 jQuery ajax stack이 주던 값을 그대로 씁니다.
-
-| 원인 | `response` | `status` | `cause` |
-| --- | --- | --- | --- |
-| HTTP error (non-2xx) | `Response` | `error` | `null` |
-| body가 유효한 JSON이 아님 | `Response` | `parsererror` | `null` |
-| `fetch` 자체가 reject | `null` | `error` | `Error` (예: `TypeError: Failed to fetch`) |
-
-`then`, `catch`, `finally`는 새 deferred를 반환하고, `done`, `fail`, `always`는
-jQuery처럼 원래 deferred를 반환합니다. `then`은 jQuery 3의 promise semantics가
-아니라 이 wrapper의 argument-spread 규칙을 따릅니다. `fail`/`catch` 핸들러가 없는
-rejection은 jQuery처럼 조용히 무시됩니다.
-
-`response`는 fetch [`Response`](https://developer.mozilla.org/en-US/docs/Web/API/Response)입니다:
-`response.ok`, `response.status`, `response.headers`. `responseText`는 없습니다.
-
 ## 요청 규격
 
-백엔드 어댑터 규격은 1.x와 동일합니다.
-
-`GET`은 payload를 jQuery `$.param`과 같은 방식으로 query string으로 보냅니다:
-
-``` text
-ja_host=main
-ja_type=getDBFunc           # type: 'custom'이면 getDBCust
-ja_name=getUser
-ja_param[]=1
-ja_param[]=2
-ja_paging=true              # 지정했을 때만, 객체 형태는 ja_paging[page]=2&ja_paging[size]=20으로 전송
-ja_decode=true              # boolean일 때만
-ja_filter[0][column]=age
-ja_filter[0][sign]=gt
-ja_filter[0][value]=10
-ja_filter[0][format]=
-```
-
-`POST`, `PUT`, `DELETE`는 같은 payload를 JSON body로 보냅니다:
-
-``` json
-{
-  "ja_host": "main",
-  "ja_type": "setDBFunc",
-  "ja_name": "updateUser",
-  "ja_param": ["eunkwang"],
-  "ja_filter": [
-    { "column": "code", "sign": "eq", "value": 7, "format": "" }
-  ]
-}
-```
-
-모든 요청에 다음 header가 붙습니다:
-
-| Header | 값 |
-| --- | --- |
-| `content-type` | `application/json; charset=UTF-8` |
-| `x-ja-version` | `2` (2.x API가 legacy protocol을 명시적으로 선택; 서버 기본값은 v3) |
-| `x-ja-callfrom` | 요청한 페이지의 url |
-| `x-ja-calltime` | unix time (초) |
-| `cache-control` | `no-cache` |
-
-어댑터는 JSON으로 응답해야 하고, `db.promise.result`는 truthy한 `code`를 성공으로
-취급합니다. 예: `{ "code": 1, "data": [] }`.
+모든 요청이 `X-JA-Version: 3`를 실습니다. 조회는 `body: true`를 넘기지 않는 한 GET
+쿼리 스트링으로 보내고, 넘기면 POST 본문으로 보냅니다. 쓰기와 배치 쓰기는 POST JSON
+본문을 보냅니다. 전체 규격은 [docs/backend-contract.md](docs/backend-contract.md)의
+Part B를 참고하세요.
 
 ## 백엔드 어댑터
 
@@ -735,9 +347,9 @@ ja_filter[0][format]=
 
 | Backend | 비고 |
 | --- | --- |
-| PHP (완벽한 호환) | 쿼리, filter, custom 쿼리, promise session, upload |
-| .NET (`src/adapters/cs/`) | 전체 지원: 쿼리, filter, custom 쿼리, promise session, upload |
-| Classic ASP | 쿼리 호출과 filter; 원 문서에 promise 기능 없음 |
+| PHP (완벽한 호환) | 쿼리, filter, custom 쿼리, upload |
+| .NET (`src/adapters/cs/`) | 전체 지원: 쿼리, filter, custom 쿼리, upload |
+| Classic ASP | 쿼리 호출과 filter |
 | JSP (`src/adapters/jsp/`) | Jakarta Servlet 6 / Java 21 어댑터: 쿼리, filter, 페이징, 쓰기, upload ([src/adapters/jsp/README.md](src/adapters/jsp/README.md) 참고) |
 
 PHP와 .NET 어댑터는 이 저장소에 포함되어 있습니다. 요청 규격과 모든 어댑터가 따르는
@@ -762,7 +374,7 @@ PHP와 .NET 어댑터는 이 저장소에 포함되어 있습니다. 요청 규�
 
 | 경로 | 내용 |
 | --- | --- |
-| `src/` | JsonAdapter 2.0 TypeScript 소스 모듈(`index.ts`가 public API를 re-export) |
+| `src/` | JsonAdapter TypeScript 소스 모듈(`index.ts`가 public API를 export) |
 | `dist/json-adapter.mjs` | ESM 빌드, `npm run build`가 생성 |
 | `dist/json-adapter.js` | IIFE 빌드(전역 `db`), `npm run build`가 생성 |
 | `dist/types/index.d.ts` | public API에 대한 TypeScript declarations (IIFE 빌드가 만드는 전역 `db` 포함) |
@@ -783,47 +395,12 @@ npm 패키지에는 `dist/`, legacy `json_adapter.js`, `README.md`,
 
 ## jQuery 버전에서 옮기기
 
-1. JsonAdapter가 요구했던 jQuery script 태그와, JsonAdapter 때문에 올려둔 jQuery를
-   제거합니다. 2.0 빌드를 로드하세요.
-
-   ``` html
-   <!-- before -->
-   <script src="/common/adapter/jquery.js"></script>
-   <script src="/common/adapter/json_adapter.js"></script>
-
-   <!-- after -->
-   <script src="/common/adapter/json-adapter.js"></script>
-   ```
-
-   `json_adapter.js`(1.2)는 jQuery를 아직 제거할 수 없는 페이지를 위해 여전히
-   저장소에 있습니다. 이 저장소에 있는 유일한 jQuery 기반 파일이고, npm entry
-   point가 서빙하는 파일이 아닙니다.
-
-2. 호출부는 그대로 둡니다: `db.get/post/put/delete`, `db.filter`, `db.fill`,
-   `db.format.innerJoin`, `db.promise.start/end/result/set`, `db.file.upload`,
-   `db.debug`, `db.log`과 인자 구성은 변하지 않았습니다.
-
-3. 핸들러 인자의 모양은 같지만, 성공 핸들러의 세번째 인자가 jqXHR 대신 fetch
-   `Response`입니다. `jqXHR.status`, `jqXHR.responseText` 대신 `response.ok`,
-   `response.status`, `response.headers`를 쓰세요.
-
-4. HTTP 실패는 jQuery transport에서 나오지 않습니다. `fail`이
-   `(response, 'error'|'parsererror', cause)`를 받고, network 실패는
-   `(null, 'error', TypeError: Failed to fetch)`입니다.
-
-5. jQuery 전용 기능은 사라졌습니다: `$.ajaxSetup`, `$.ajax` prefilter, `xhrFields`,
-   `dataType`, `beforeSend`, 그리고 jQuery deferred 확장(`.pipe`, `.progress`,
-   `.resolve`, `.reject`, `$.when`, `$.Deferred`). 이런 것은 자체 `fetch` 호출로
-   만들거나 legacy 파일을 유지하세요.
-
-6. `x-ja-callfrom`, `x-ja-calltime` header 때문에 어댑터가 다른 origin에 있으면
-   `Access-Control-Allow-Headers`에 허용되어 있어야 합니다. v3 요청의
-   `X-JA-Version`도 마찬가지이며, 다른 origin으로 보내는 키가 있는 쓰기의
-   `Idempotency-Key`도, 자신의 request id를 보낼 때의 `X-Request-Id`도
-   마찬가지입니다. 브라우저 코드에서 응답의 `X-Request-Id`를 읽으려면 사이트가
-   `Access-Control-Expose-Headers: X-Request-Id`로 노출해야 합니다.
-
-7. IE11은 지원하지 않습니다.
+legacy jQuery 빌드는 `json_adapter.js`(1.2)로, jQuery를 아직 제거할 수 없는
+페이지를 위해 저장소에 남아 있습니다. npm entry point가 서빙하는 파일은 아닙니다.
+현재 클라이언트는 jQuery가 필요 없습니다. `dist/json-adapter.js`(IIFE 빌드)를 로드하거나
+`@gracefullight/json-adapter`를 import하고 `db.configure({ endpoint })`를 호출한 뒤
+promise API(`db.query`, `db.mutate`, `db.upload`)를 쓰세요. 옛 2.x 함수들과의
+호출별 대응은 [2.x에서 옮기기](#2x에서-옮기기)를 참고하세요. IE11은 지원하지 않습니다.
 
 ## 개발
 
