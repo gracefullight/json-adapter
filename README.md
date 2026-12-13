@@ -334,7 +334,7 @@ on 3.3.0. [docs/migration-2-to-3.md](docs/migration-2-to-3.md) covers the
 client calls and each adapter's server configuration in full.
 
 A query may declare an array parameter (server-side `array_params`, spelled
-`ArrayParams` in .NET configuration and `JaV3ArrayParams` in Classic ASP):
+`ArrayParams` in .NET configuration and `JaArrayParams` in Classic ASP):
 pass a JSON array of scalars for it and the adapter expands the single
 `:name` placeholder into one bound placeholder per element — for example
 `db.query('getUsersByIds', { ids: [1, 2, 3] })` against
@@ -414,7 +414,7 @@ Server configuration, one shape per adapter:
   and `QueryTimeout` directly under `JsonAdapter`.
 - **JSP**: `hosts.<name>.queries` for the allowlist, top-level
   `queryManifest` and `queryTimeout` beside `hosts`.
-- **Classic ASP**: `cfg("queries")` (`JaV3QueryDef` entries),
+- **Classic ASP**: `cfg("queries")` (`JaQueryDef` entries),
   `cfg("connections")`, and top-level `query_manifest` / `query_timeout`.
 
 The PHP and .NET adapters ship in this repository: read

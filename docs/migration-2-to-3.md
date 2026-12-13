@@ -85,7 +85,7 @@ never concatenates values into SQL. An empty array, more elements than
 for an array parameter, or an array sent for a scalar parameter is refused
 with `400 bad_request` in every adapter. Server parameters stay scalar.
 Each adapter spells the declaration itself (`array_params` in PHP and JSP,
-`ArrayParams` in .NET, `JaV3ArrayParams(def, names)` in Classic ASP), as
+`ArrayParams` in .NET, `JaArrayParams(def, names)` in Classic ASP), as
 shown in the per-adapter sections below.
 
 ### PHP (`src/adapters/php/config.example.php`)
@@ -195,26 +195,25 @@ implement `JsonAdapterServerParams` as well and return the values after an
 
 ### Classic ASP (`src/adapters/asp/config.example.asp`)
 
-Queries live in `cfg("queries")`, built with `JaV3QueryDef` (the helper
-name on `main` today), and `cfg("connections")` maps names to ADO connection
-strings:
+Queries live in `cfg("queries")`, built with `JaQueryDef`, and
+`cfg("connections")` maps names to ADO connection strings:
 
 ``` asp
-Set queries3 = Server.CreateObject("Scripting.Dictionary")
-queries3.Add "listUsers", JaV3QueryDef( _
+Set queries = Server.CreateObject("Scripting.Dictionary")
+queries.Add "listUsers", JaQueryDef( _
     "read", "main", _
     "SELECT id, name FROM users WHERE {filters}", _
     Array(), Array("id", "name"))
-queries3.Add "getUsersByIds", JaV3ArrayParams(JaV3QueryDef( _
+queries.Add "getUsersByIds", JaArrayParams(JaQueryDef( _
     "read", "main", _
     "SELECT id, name FROM users WHERE id IN (:ids)", _
     Array("ids"), Empty), Array("ids"))
-cfg.Add "queries", queries3
+cfg.Add "queries", queries
 ```
 
 The hook (`JaAuthAllow`) returns `True` (allow), `False` (deny -> 403) or
 `Null` (unauthenticated -> 401). A query may declare server parameters by wrapping its definition in
-`JaV3ServerParams(def, names)`; the hook supplies their values on allow by
+`JaServerParams(def, names)`; the hook supplies their values on allow by
 returning `JaAuthAllowWithParams(values)` instead of `True`. A plain `True`
 supplies nothing, unchanged.
 

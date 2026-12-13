@@ -63,7 +63,7 @@ info:
       connection's database and names it in that connection's adapter config
       (PHP hosts.<connection>.idempotency_table; .NET
       JsonAdapter:Connections:<name>:IdempotencyTable; JSP hosts.<name>.idempotency_table;
-      Classic ASP JaV3ConnectionDef(connStr, table)); the name must match an
+      Classic ASP JaConnectionDef(connStr, table)); the name must match an
       identifier pattern or a keyed request is 500 server_error. A keyed
       request whose connection has no such table is 400 bad_request and the
       write never runs. The key row (key primary key, request fingerprint,
@@ -81,7 +81,7 @@ info:
       it are 400 bad_request. The adapter never creates or cleans the table.
     - Named params are bound by name; unknown/missing declared params are 400.
     - A query may declare array params (array_params / ArrayParams /
-      JaV3ArrayParams per adapter): the client sends a JSON array of scalars
+      JaArrayParams per adapter): the client sends a JSON array of scalars
       and the adapter expands each :name placeholder into one bound
       placeholder per element (e.g. WHERE id IN (:ids)), for reads and
       writes, every occurrence independently. An empty array, more elements
@@ -89,7 +89,7 @@ info:
       scalar for an array param, or an array for a scalar param is all 400
       bad_request. Server params stay scalar.
     - Server params (server_params in a query definition; ServerParams /
-      server_params / JaV3ServerParams per adapter) come only from the
+      server_params / JaServerParams per adapter) come only from the
       auth hook on allow, never from the client: a client sending one is 400
       bad_request; a declared one the hook did not supply (or a non-scalar
       supplied value) is 403 forbidden and the query never runs. Server param

@@ -22,10 +22,9 @@ Function JaFileExists(path)
     Set fso = Nothing
 End Function
 
-' The request id of the v3 request being handled (contract B.8), or "" outside
-' one: v2 requests never set it, so v2 responses, log lines and hook contexts
-' stay exactly as before. Set once per v3 request by JaResolveRequestId;
-' read by the response senders, JaLog and the v3 auth hook context.
+' The request id of the request being handled (contract B.8). Set once
+' per request by JaResolveRequestId; read by the response senders, JaLog
+' and the auth hook context.
 Dim JA_REQUEST_ID
 JA_REQUEST_ID = ""
 
@@ -63,7 +62,7 @@ Function JaRequestIdValid(value)
     JaRequestIdValid = True
 End Function
 
-' The request id for this v3 request (contract B.8): the valid client header
+' The request id for this request (contract B.8): the valid client header
 ' verbatim, else a generated random id (JaRandomHex, 16 bytes = 32 lowercase
 ' hex characters). Resolved once here and stored for the senders, JaLog and
 ' the auth hook context; bodies never carry it.
@@ -90,8 +89,7 @@ Sub JaSendJson(statusCode, body)
     ' The CacheControl property, not AddHeader: IIS appends ",private" to a
     ' Cache-Control set through AddHeader, but sends the property verbatim.
     Response.CacheControl = "no-store"
-    ' The v3 request id rides every v3 response (contract B.8); outside a v3
-    ' request the id is empty and nothing is added (v2 unchanged).
+    ' The request id rides every response (contract B.8).
     If JaCurrentRequestId() <> "" Then
         Response.AddHeader "X-Request-Id", JaCurrentRequestId()
     End If
@@ -111,10 +109,10 @@ Sub JaSendProblem(statusCode, body)
 End Sub
 
 ' Idempotency replay answer (contract B.2.4): the stored success body with
-' the Idempotency-Replayed header. Used by the v3 write paths.
+' the Idempotency-Replayed header. Used by the write paths.
 Sub JaSendReplay(body)
-    ' "__replayed" is an internal transport flag (JaV3ResolveIdempotency
-    ' tags the parsed stored body with it so JaHandleQueryV3 picks this
+    ' "__replayed" is an internal transport flag (JaResolveIdempotency
+    ' tags the parsed stored body with it so JaHandleQuery picks this
     ' sender); it is not part of the stored response and must not reach
     ' the wire -- the stored body goes out verbatim.
     Dim wireBody
@@ -134,20 +132,6 @@ Sub JaSendReplay(body)
     Response.Write JaJsonStringify(wireBody)
 End Sub
 
-Function JaErrorBody(config, message, detail)
-    Dim body
-    Set body = Server.CreateObject("Scripting.Dictionary")
-    body.Add "code", 0
-    body.Add "message", message
-    If Not config Is Nothing Then
-        If config.Exists("debug") Then
-            If config("debug") = True And CStr(detail) <> "" Then
-                body.Add "detail", CStr(detail)
-            End If
-        End If
-    End If
-    Set JaErrorBody = body
-End Function
 
 Function JaProblemBody(config, statusCode, code, title, detail)
     Set JaProblemBody = JaProblemBodyWithStep(config, statusCode, code, title, detail, Empty)
@@ -218,17 +202,12 @@ Function JaIdempotencyKeyValid(keyValue)
     JaIdempotencyKeyValid = True
 End Function
 
-' True for the v3 protocol: the header is missing or "3". "2" selects v2.
-Function JaVersionIsV3(versionValue)
-    JaVersionIsV3 = (CStr(versionValue) = "" Or CStr(versionValue) = "3")
-End Function
-
-' True when the header carries a value that is neither 3 nor 2.
+' True when the header carries a present value other than "3" (a missing
+' header is served; any other present value, "2" included, is refused).
 Function JaVersionIsBad(versionValue)
     JaVersionIsBad = False
     If CStr(versionValue) = "" Then Exit Function
     If CStr(versionValue) = "3" Then Exit Function
-    If CStr(versionValue) = "2" Then Exit Function
     JaVersionIsBad = True
 End Function
 
@@ -486,65 +465,11 @@ Function JaOriginFromUrl(url)
     JaOriginFromUrl = origin
 End Function
 
-' Auth gate. Returns True to allow, False to refuse.
-' When no hook is configured: reads are allowed, writes/uploads are refused.
-Function JaAuthAllowed(config, method, isWrite)
-    Dim auth, enabled, ctx, v2Result
-    JaAuthAllowed = False
-
-    If config Is Nothing Then Exit Function
-    If Not config.Exists("auth") Then
-        If isWrite Then Exit Function
-        JaAuthAllowed = True
-        Exit Function
-    End If
-
-    Set auth = config("auth")
-    enabled = False
-    If auth.Exists("enabled") Then enabled = (auth("enabled") = True)
-
-    If Not enabled Then
-        If isWrite Then
-            JaAuthAllowed = False
-        Else
-            JaAuthAllowed = True
-        End If
-        Exit Function
-    End If
-
-    ' Hook enabled: call JaAuthAllow(context). The site defines it in config.asp.
-    Set ctx = Server.CreateObject("Scripting.Dictionary")
-    ctx.Add "method", CStr(method)
-    ctx.Add "is_write", isWrite
-    ctx.Add "server", Request.ServerVariables
-    ctx.Add "headers", JaRequestHeaders()
-
-    On Error Resume Next
-    ' v2 honours the decision of an allow-with-params result and ignores any
-    ' supplied server values, exactly like the bare True form.
-    JaAssign v2Result, JaAuthAllow(ctx)
-    ' VBScript does not short-circuit And: nested Ifs keep .Exists off a
-    ' plain True/False hook result (which would raise "Object required").
-    If Err.Number = 0 Then
-        If JaIsDict(v2Result) Then
-            If v2Result.Exists("allow") Then
-                JaAssign v2Result, v2Result("allow")
-            End If
-        End If
-    End If
-    JaAuthAllowed = (v2Result = True)
-    If Err.Number <> 0 Then
-        JaLog config, "auth hook failed", Err.Description
-        Err.Clear
-        JaAuthAllowed = False
-    End If
-    On Error GoTo 0
-End Function
 
 ' Builds the allow-with-server-params hook result (contract B.4/B.8): a
-' Dictionary { "allow": True, "params": <values Dictionary> } that JaAuthCheckV3
+' Dictionary { "allow": True, "params": <values Dictionary> } that JaAuthCheck
 ' unwraps on allow. A plain True/False/Null hook supplies nothing and keeps
-' working unchanged; JaAuthAllowed (v2) honours only "allow" when present.
+' working unchanged.
 Function JaAuthAllowWithParams(paramsDict)
     Dim res
     Set res = Server.CreateObject("Scripting.Dictionary")
@@ -557,11 +482,11 @@ Function JaAuthAllowWithParams(paramsDict)
     Set JaAuthAllowWithParams = res
 End Function
 
-' v3 auth gate. Returns a Dictionary: { "ok": bool, "status": int, "code": str, "title": str, "detail": str, "params": Dictionary }
+' Auth gate. Returns a Dictionary: { "ok": bool, "status": int, "code": str, "title": str, "detail": str, "params": Dictionary }
 ' Hook result convention (documented): True = allow, False = deny, Null = unauthenticated.
 ' A hook may instead return JaAuthAllowWithParams(values) to allow and supply
 ' server parameter values. A hook that throws/raises is treated as 403 forbidden (logged).
-Function JaAuthCheckV3(config, method, operation, queryName)
+Function JaAuthCheck(config, method, operation, queryName)
     Dim res, auth, enabled, ctx, hookResult, errDetail
     Set res = Server.CreateObject("Scripting.Dictionary")
     res.Add "ok", False
@@ -588,10 +513,10 @@ Function JaAuthCheckV3(config, method, operation, queryName)
             res("title") = ""
             res("detail") = ""
         Else
-            JaLog config, "v3 auth missing", "no hook configured for " & CStr(operation)
+            JaLog config, "auth missing", "no hook configured for " & CStr(operation)
             res("detail") = "auth hook is not configured"
         End If
-        Set JaAuthCheckV3 = res
+        Set JaAuthCheck = res
         Exit Function
     End If
 
@@ -605,7 +530,7 @@ Function JaAuthCheckV3(config, method, operation, queryName)
     End If
     ctx.Add "headers", JaRequestHeaders()
     ctx.Add "request_id", JaCurrentRequestId()
-    ' v2-compatible context fields
+    ' Context fields (is_write/server also exposed)
     ctx.Add "is_write", (operation <> "read")
     ctx.Add "server", Request.ServerVariables
 
@@ -628,12 +553,12 @@ Function JaAuthCheckV3(config, method, operation, queryName)
         errDetail = Err.Description
         Err.Clear
         On Error GoTo 0
-        JaLog config, "v3 auth hook failed", errDetail
+        JaLog config, "auth hook failed", errDetail
         res("status") = 403
         res("code") = "forbidden"
         res("title") = "Forbidden"
         res("detail") = "auth hook failed: " & errDetail
-        Set JaAuthCheckV3 = res
+        Set JaAuthCheck = res
         Exit Function
     End If
     On Error GoTo 0
@@ -643,7 +568,7 @@ Function JaAuthCheckV3(config, method, operation, queryName)
         res("code") = "unauthenticated"
         res("title") = "Unauthenticated"
         res("detail") = "authentication required"
-        Set JaAuthCheckV3 = res
+        Set JaAuthCheck = res
         Exit Function
     End If
 
@@ -660,14 +585,9 @@ Function JaAuthCheckV3(config, method, operation, queryName)
         res("detail") = "auth denied"
     End If
 
-    Set JaAuthCheckV3 = res
+    Set JaAuthCheck = res
 End Function
 
-Function JaMethodIsWrite(method, jaType)
-    JaMethodIsWrite = False
-    If UCase(CStr(method)) = "GET" Then Exit Function
-    If CStr(jaType) = "setDBFunc" Then JaMethodIsWrite = True
-End Function
 
 Function JaAuthConfigured(config)
     Dim auth

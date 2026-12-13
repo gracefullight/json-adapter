@@ -189,7 +189,7 @@ jobs:
               known_codes = set(status_for)
 
           problem_re = re.compile(
-              r'Ja(?:ProblemBody\([^,]+|V3Result\s+[^,]+,\s*[^,]+),\s*(\d{3}),\s*"([a-z_]+)"')
+              r'Ja(?:ProblemBody\([^,]+|Result\s+[^,]+,\s*[^,]+),\s*(\d{3}),\s*"([a-z_]+)"')
           for path in files:
               text = read_text(path)
               for status, code in problem_re.findall(text):

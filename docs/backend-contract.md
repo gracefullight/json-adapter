@@ -326,7 +326,7 @@ the header entirely. An upload carrying the header is refused with
   it in the adapter configuration **for that connection** (B.3) — one config
   idiom per adapter, the same concept: PHP `hosts.<connection>.idempotency_table`,
   .NET `JsonAdapter:Connections:<name>:IdempotencyTable`, JSP
-  `hosts.<name>.idempotency_table`, Classic ASP a `JaV3ConnectionDef(connStr,
+  `hosts.<name>.idempotency_table`, Classic ASP a `JaConnectionDef(connStr,
   table)` connections entry (a query may instead carry its own
   `idempotency_table`). The table name MUST match
   `^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$` (a plain or
@@ -559,14 +559,13 @@ one place the adapters differ. Each adapter has one configuration shape:
   `dsn`/`jndiDataSource`, `idempotency_table` and queries); the top-level
   `queryManifest` (B.3.2) and `queryTimeout` (B.3.1) sit beside `hosts`.
   A query names its connection with `connection` (default: `defaultHost`).
-- **Classic ASP**: as it stands on `main` today, `cfg("queries")` holds the
-  allowlist built with `JaV3QueryDef(kind, connection, sql, params,
-  filters)`, `cfg("connections")` maps connection names to connection
-  strings (or `JaV3ConnectionDef(connStr, table)` entries naming an
-  idempotency table), and the top-level `query_manifest` and
-  `query_timeout` entries point at the shared manifest and set the default
-  time limit. (The Classic ASP adapter keeps its `JaV3*` helper names on
-  `main`; see `src/adapters/asp/config.example.asp`.)
+- **Classic ASP**: `cfg("queries")` holds the allowlist built with
+  `JaQueryDef(kind, connection, sql, params, filters)`, `cfg("connections")`
+  maps connection names to connection strings (or
+  `JaConnectionDef(connStr, table)` entries naming an idempotency table),
+  and the top-level `query_manifest` and `query_timeout` entries point at
+  the shared manifest and set the default time limit (see
+  `src/adapters/asp/config.example.asp`).
 
 A query definition MUST declare:
 
@@ -576,11 +575,11 @@ A query definition MUST declare:
 | `connection` / host binding | the server-side database connection to use |
 | `sql` | fixed SQL text containing only named placeholders such as `:id` |
 | `params` | the allowed client parameter names for this query |
-| `array_params` | optional: the subset of `params` that are array parameters (B.4) — spelled `ArrayParams` in .NET configuration and declared with `JaV3ArrayParams(def, names)` wrapping a `JaV3QueryDef` in Classic ASP; PHP and JSP use `array_params` |
+| `array_params` | optional: the subset of `params` that are array parameters (B.4) — spelled `ArrayParams` in .NET configuration and declared with `JaArrayParams(def, names)` wrapping a `JaQueryDef` in Classic ASP; PHP and JSP use `array_params` |
 | `server_params` | optional: the server parameter names for this query — values come only from the auth hook (B.8), never from the client |
 | `filters` | for read queries that accept filters: the allowlisted column names |
-| `keyset` | optional, read queries only: the keyset (cursor) paging declaration — an ordered list of 1 to 3 `{ "column", "order" }` entries (`order` is `asc` or `desc`), in the adapter's config idiom (PHP/JSP `keyset`, .NET `Keyset`, Classic ASP `JaV3Keyset(def, Array(...))` wrapping a `JaV3QueryDef`) |
-| `timeout` | optional: a per-statement time limit in whole seconds for this query (B.3.1) — spelled `Timeout` in .NET configuration and declared with `JaV3QueryTimeout(def, seconds)` wrapping a `JaV3QueryDef` in Classic ASP; PHP and JSP use `timeout` |
+| `keyset` | optional, read queries only: the keyset (cursor) paging declaration — an ordered list of 1 to 3 `{ "column", "order" }` entries (`order` is `asc` or `desc`), in the adapter's config idiom (PHP/JSP `keyset`, .NET `Keyset`, Classic ASP `JaKeyset(def, Array(...))` wrapping a `JaQueryDef`) |
+| `timeout` | optional: a per-statement time limit in whole seconds for this query (B.3.1) — spelled `Timeout` in .NET configuration and declared with `JaQueryTimeout(def, seconds)` wrapping a `JaQueryDef` in Classic ASP; PHP and JSP use `timeout` |
 
 The configuration MAY also declare one default time limit that applies to
 every query of the adapter — one config idiom per adapter, the same
@@ -861,8 +860,8 @@ Rules:
   `400 bad_request`.
 - A query MAY also declare server parameters (`server_params`, spelled in each
   adapter's config idiom — e.g. `ServerParams` in .NET configuration,
-  `server_params` in JSP configuration, `JaV3ServerParams(def, names)`
-  wrapping a `JaV3QueryDef` in Classic ASP). A server parameter's value comes only from the auth hook's
+  `server_params` in JSP configuration, `JaServerParams(def, names)`
+  wrapping a `JaQueryDef` in Classic ASP). A server parameter's value comes only from the auth hook's
   result (B.8); the client MUST NOT send it. A client that sends a parameter
   whose name is a declared server parameter of that query is refused with
   `400 bad_request`, and the value is never taken from the client. The adapter

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Generates a Classic ASP config.asp for the shared v3 conformance fixture
+// Generates a Classic ASP config.asp for the shared conformance fixture
 // (conformance/fixture.json) — never hand-written. Classic ASP has no CI
 // runtime, so this is how the suite is deployed on a Windows/IIS machine:
 //
@@ -64,14 +64,11 @@ lines.push(
 lines.push("' Do not edit by hand: regenerate it (see conformance/README.md).");
 lines.push('');
 lines.push('Function JaConfig()');
-lines.push(
-  '    Dim cfg, auth, paging, filters, hosts, mainHost, mainQueries, uploads, folders, types',
-);
-lines.push('    Dim connections, queries3');
+lines.push('    Dim cfg, auth, paging, filters, uploads, folders, types');
+lines.push('    Dim connections, queries');
 lines.push('    Set cfg = Server.CreateObject("Scripting.Dictionary")');
 lines.push('    cfg.Add "debug", False');
 lines.push('    cfg.Add "log", ""');
-lines.push('    cfg.Add "default_host", "main"');
 lines.push('');
 lines.push('    Set auth = Server.CreateObject("Scripting.Dictionary")');
 lines.push('    auth.Add "enabled", True');
@@ -87,27 +84,12 @@ lines.push('    Set filters = Server.CreateObject("Scripting.Dictionary")');
 lines.push(`    filters.Add "max_in_values", ${fixture.filters.max_in_values}`);
 lines.push('    cfg.Add "filters", filters');
 lines.push('');
-lines.push('    Set hosts = Server.CreateObject("Scripting.Dictionary")');
-lines.push('');
-lines.push('    Set mainHost = Server.CreateObject("Scripting.Dictionary")');
-lines.push(
-  `    mainHost.Add "connection_string", ${aspString(connectionString)}`,
-);
-lines.push('    Set mainQueries = Server.CreateObject("Scripting.Dictionary")');
-lines.push(
-  '    mainQueries.Add "getUser", JaQueryDef("SELECT id, name, age, status FROM users WHERE id = ?", False, False, Array("id", "name", "age", "status"))',
-  '    mainQueries.Add "v2GetUser", JaQueryDef("SELECT id, name, age, status FROM users WHERE id = ?", False, False, Empty)',
-);
-lines.push('    mainHost.Add "queries", mainQueries');
-lines.push('    hosts.Add "main", mainHost');
-lines.push('    cfg.Add "hosts", hosts');
-lines.push('');
 lines.push('    Set connections = Server.CreateObject("Scripting.Dictionary")');
 for (const [name, connection] of Object.entries(fixture.connections)) {
   const connStr = name === 'other' ? otherConnectionString : connectionString;
   if (connection.idempotency_table) {
     lines.push(
-      `    connections.Add ${aspString(name)}, JaV3ConnectionDef(${aspString(connStr)}, ${aspString(connection.idempotency_table)})`,
+      `    connections.Add ${aspString(name)}, JaConnectionDef(${aspString(connStr)}, ${aspString(connection.idempotency_table)})`,
     );
   } else {
     lines.push(`    connections.Add ${aspString(name)}, ${aspString(connStr)}`);
@@ -116,7 +98,7 @@ for (const [name, connection] of Object.entries(fixture.connections)) {
 lines.push('    cfg.Add "connections", connections');
 lines.push('');
 // The shared manifest (contract B.3.2): with the fifth argument
-// "manifest-only" the generated config declares NO inline v3 queries and
+// "manifest-only" the generated config declares NO inline queries and
 // instead points the adapter at the manifest file (fourth argument, default
 // "queries.manifest.json" beside config.asp) — the conformance deployment
 // uses it, proving the adapter reads the shared file itself. With
@@ -131,44 +113,44 @@ const manifestOnly = process.argv[5] === 'manifest-only';
 const manifestDuplicate = process.argv[5] === 'manifest-duplicate';
 
 function queryDefLine(name, query) {
-  let def = `JaV3QueryDef(${aspString(query.kind)}, ${aspString(query.connection)}, ${aspString(query.sql)}, ${arrayLiteral(query.params)}, ${arrayLiteral(query.filters)})`;
+  let def = `JaQueryDef(${aspString(query.kind)}, ${aspString(query.connection)}, ${aspString(query.sql)}, ${arrayLiteral(query.params)}, ${arrayLiteral(query.filters)})`;
   if (query.array_params?.length) {
-    def = `JaV3ArrayParams(${def}, ${arrayLiteral(query.array_params)})`;
+    def = `JaArrayParams(${def}, ${arrayLiteral(query.array_params)})`;
   }
   if (query.server_params?.length) {
-    def = `JaV3ServerParams(${def}, ${arrayLiteral(query.server_params)})`;
+    def = `JaServerParams(${def}, ${arrayLiteral(query.server_params)})`;
   }
   if (query.keyset?.length) {
     const columns = query.keyset
       .map(
         (entry) =>
-          `JaV3KeysetColumn(${aspString(entry.column)}, ${aspString(entry.order)})`,
+          `JaKeysetColumn(${aspString(entry.column)}, ${aspString(entry.order)})`,
       )
       .join(', ');
-    def = `JaV3Keyset(${def}, Array(${columns}))`;
+    def = `JaKeyset(${def}, Array(${columns}))`;
   }
   if (query.timeout !== undefined && query.timeout !== null) {
-    def = `JaV3QueryTimeout(${def}, ${Number(query.timeout)})`;
+    def = `JaQueryTimeout(${def}, ${Number(query.timeout)})`;
   }
-  return `    queries3.Add ${aspString(name)}, ${def}`;
+  return `    queries.Add ${aspString(name)}, ${def}`;
 }
 
 if (manifestOnly || manifestDuplicate) {
-  lines.push('    Set queries3 = Server.CreateObject("Scripting.Dictionary")');
+  lines.push('    Set queries = Server.CreateObject("Scripting.Dictionary")');
   if (manifestDuplicate) {
     for (const [name, query] of Object.entries(fixture.inline_queries ?? {})) {
       lines.push(queryDefLine(name, query));
     }
   }
-  lines.push('    cfg.Add "queries", queries3');
+  lines.push('    cfg.Add "queries", queries');
   lines.push(`    cfg.Add "query_manifest", ${aspString(manifestPath)}`);
   lines.push('');
 } else {
-  lines.push('    Set queries3 = Server.CreateObject("Scripting.Dictionary")');
+  lines.push('    Set queries = Server.CreateObject("Scripting.Dictionary")');
   for (const [name, query] of Object.entries(manifestFixture.queries)) {
     lines.push(queryDefLine(name, query));
   }
-  lines.push('    cfg.Add "queries", queries3');
+  lines.push('    cfg.Add "queries", queries');
   lines.push('');
 }
 const uploadsFixture = fixture.uploads ?? {};
@@ -246,19 +228,8 @@ lines.push('');
 lines.push(
   fixture.auth.helper_definitions_asp ??
     [
-      "' v2 query definition (copied from src/adapters/asp/config.example.asp).",
-      'Function JaQueryDef(sql, isWrite, isCustom, filterColumns)',
-      '    Dim q',
-      '    Set q = Server.CreateObject("Scripting.Dictionary")',
-      '    q.Add "sql", sql',
-      '    q.Add "write", isWrite',
-      '    q.Add "custom", isCustom',
-      '    q.Add "filters", filterColumns',
-      '    Set JaQueryDef = q',
-      'End Function',
-      '',
-      "' v3 query definition (copied from src/adapters/asp/config.example.asp).",
-      'Function JaV3QueryDef(kind, connection, sql, params, filterColumns)',
+      "' Query definition (copied from src/adapters/asp/config.example.asp).",
+      'Function JaQueryDef(kind, connection, sql, params, filterColumns)',
       '    Dim q',
       '    Set q = Server.CreateObject("Scripting.Dictionary")',
       '    q.Add "kind", kind',
@@ -268,58 +239,58 @@ lines.push(
       '    q.Add "filters", filterColumns',
       '    q.Add "array_params", Empty',
       '    q.Add "server_params", Empty',
-      '    Set JaV3QueryDef = q',
+      '    Set JaQueryDef = q',
       'End Function',
       '',
-      'Function JaV3ConnectionDef(connectionString, idempotencyTable)',
+      'Function JaConnectionDef(connectionString, idempotencyTable)',
       '    Dim c',
       '    Set c = Server.CreateObject("Scripting.Dictionary")',
       '    c.Add "connection_string", CStr(connectionString)',
       '    c.Add "idempotency_table", CStr(idempotencyTable)',
-      '    Set JaV3ConnectionDef = c',
+      '    Set JaConnectionDef = c',
       'End Function',
       '',
-      'Function JaV3QueryTimeout(queryDef, timeoutSeconds)',
+      'Function JaQueryTimeout(queryDef, timeoutSeconds)',
       '    If JaIsDict(queryDef) Then',
       '        If queryDef.Exists("timeout") Then queryDef.Remove "timeout"',
       '        queryDef.Add "timeout", timeoutSeconds',
       '    End If',
-      '    Set JaV3QueryTimeout = queryDef',
+      '    Set JaQueryTimeout = queryDef',
       'End Function',
       '',
-      'Function JaV3ArrayParams(queryDef, arrayParams)',
+      'Function JaArrayParams(queryDef, arrayParams)',
       '    If JaIsDict(queryDef) Then',
       '        If queryDef.Exists("array_params") Then queryDef.Remove "array_params"',
       '        queryDef.Add "array_params", arrayParams',
       '    End If',
-      '    Set JaV3ArrayParams = queryDef',
+      '    Set JaArrayParams = queryDef',
       'End Function',
       '',
-      'Function JaV3ServerParams(queryDef, serverParams)',
+      'Function JaServerParams(queryDef, serverParams)',
       '    If JaIsDict(queryDef) Then',
       '        If queryDef.Exists("server_params") Then queryDef.Remove "server_params"',
       '        queryDef.Add "server_params", serverParams',
       '    End If',
-      '    Set JaV3ServerParams = queryDef',
+      '    Set JaServerParams = queryDef',
       'End Function',
       '',
       "' One keyset column (contract B.6): a { column, order } Dictionary.",
-      'Function JaV3KeysetColumn(column, orderValue)',
+      'Function JaKeysetColumn(column, orderValue)',
       '    Dim c',
       '    Set c = Server.CreateObject("Scripting.Dictionary")',
       '    c.Add "column", CStr(column)',
       '    c.Add "order", CStr(orderValue)',
-      '    Set JaV3KeysetColumn = c',
+      '    Set JaKeysetColumn = c',
       'End Function',
       '',
       "' Keyset (cursor) paging declaration (contract B.6); columns must be",
       "' NOT NULL and together unique (end with a unique key).",
-      'Function JaV3Keyset(queryDef, keysetColumns)',
+      'Function JaKeyset(queryDef, keysetColumns)',
       '    If JaIsDict(queryDef) Then',
       '        If queryDef.Exists("keyset") Then queryDef.Remove "keyset"',
       '        queryDef.Add "keyset", keysetColumns',
       '    End If',
-      '    Set JaV3Keyset = queryDef',
+      '    Set JaKeyset = queryDef',
       'End Function',
     ].join('\n'),
 );

@@ -14,8 +14,8 @@ const TRACKING_SOURCES = [
   'src/adapters/cs/JsonAdapter/QueryEngine.cs',
   'src/adapters/jsp/src/main/java/com/jsonadapter/UploadHandler.java',
   'src/adapters/jsp/src/main/java/com/jsonadapter/UploadTracking.java',
-  'src/adapters/asp/inc/ja_upload_v3.asp',
-  'src/adapters/asp/inc/ja_v3_db.asp',
+  'src/adapters/asp/inc/ja_upload.asp',
+  'src/adapters/asp/inc/ja_db_engine.asp',
 ];
 
 function readSource(relPath: string): string {
@@ -62,7 +62,7 @@ describe('upload tracking portability (contract B.9)', () => {
         'src/adapters/jsp/src/main/java/com/jsonadapter/UploadHandler.java',
       ),
     ).toMatch(/setMaxRows\(100\)/);
-    expect(readSource('src/adapters/asp/inc/ja_upload_v3.asp')).toMatch(
+    expect(readSource('src/adapters/asp/inc/ja_upload.asp')).toMatch(
       /pathCount >= 100/,
     );
   });

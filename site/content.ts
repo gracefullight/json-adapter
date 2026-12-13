@@ -342,7 +342,7 @@ export const en: LocaleContent = {
   "params": [],
   "filters": ["id", "name", "age", "status"]
 }`,
-    asp: `queries3.Add "listUsers", JaV3QueryDef( _
+    asp: `queries.Add "listUsers", JaQueryDef( _
     "read", "main", _
     "SELECT id, name, age, status FROM users WHERE {filters} ORDER BY id", _
     Array(), Array("id", "name", "age", "status"))`,
@@ -391,7 +391,7 @@ export const ko: LocaleContent = {
   "params": [],
   "filters": ["id", "name", "age", "status"]
 }`,
-    asp: `queries3.Add "listUsers", JaV3QueryDef( _
+    asp: `queries.Add "listUsers", JaQueryDef( _
     "read", "main", _
     "SELECT id, name, age, status FROM users WHERE {filters} ORDER BY id", _
     Array(), Array("id", "name", "age", "status"))`,
