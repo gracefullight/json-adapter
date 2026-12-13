@@ -217,6 +217,13 @@ as in page paging, and no COUNT ever runs. `after` beside `page` or `total`
 is refused with 400. `queryKeysetPages(name, params, options)` walks the
 whole set for you, one page at a time.
 
+An unpaged read can also be capped on the server — `max_rows` in the
+adapter's paging settings, overridable per query (see the adapter READMEs
+and contract B.3/B.6): if an unpaged read yields more rows than the cap it
+answers `400 too_many_rows` (title `Too many rows`) instead of the whole
+table, so page the read instead. The cap never applies to paged or keyset
+reads, and unset means no cap, exactly as before.
+
 Without a `configure` call the endpoint comes from the directory the script was
 served from, so the IIFE build keeps working as before. In ESM/CJS bundles there
 is no script directory to detect: configure an endpoint first, or `query`,
@@ -276,8 +283,8 @@ A site that runs more than one adapter — or moves between adapters —
 should not write the same queries in every adapter's config idiom. The
 **query manifest** (contract B.3.2) is one neutral JSON file holding only
 the query definitions (`queries`: per query its `kind`, `connection`, `sql`,
-`params`, `server_params`, `array_params`, `filters`, `keyset` and
-`timeout`), validated by the JSON Schema at
+`params`, `server_params`, `array_params`, `filters`, `keyset`,
+`timeout` and `max_rows`), validated by the JSON Schema at
 [docs/query-manifest.schema.json](docs/query-manifest.schema.json). It
 holds no secrets: connections are named, and each adapter keeps its
 connection strings, credentials, upload and idempotency settings in its own

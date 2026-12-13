@@ -153,6 +153,16 @@ public sealed class JsonAdapterPagingOptions
     public int MaxSize { get; set; } = 100;
 
     /// <summary>
+    /// The default row cap for an unpaged read (contract B.3/B.6): an
+    /// unpaged read yielding more rows than this answers 400
+    /// <c>too_many_rows</c>. A query's own MaxRows overrides it; null means
+    /// no cap. A non-positive value is reported by the configuration check
+    /// and treated as unset at request time. Paged and keyset reads are
+    /// never capped this way.
+    /// </summary>
+    public int? MaxRows { get; set; }
+
+    /// <summary>
     /// How pages are requested from the database: "limit" (default) emits
     /// LIMIT ? OFFSET ? for SQLite, PostgreSQL and MySQL; "offset_fetch" emits
     /// OFFSET ? ROWS FETCH NEXT ? ROWS ONLY for SQL Server 2012+.
@@ -236,6 +246,15 @@ public sealed class JsonAdapterQueryOptions
     /// and treated as unset at request time.
     /// </summary>
     public int? Timeout { get; set; }
+
+    /// <summary>
+    /// The row cap for an unpaged read of this query (contract B.3/B.6): an
+    /// unpaged read yielding more rows than this answers 400
+    /// <c>too_many_rows</c>. Null falls back to Paging.MaxRows; both unset
+    /// means no cap. A non-positive value is reported by the configuration
+    /// check and treated as unset at request time.
+    /// </summary>
+    public int? MaxRows { get; set; }
 }
 
 /// <summary>One keyset column with its sort direction (contract B.6).</summary>

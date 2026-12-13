@@ -222,7 +222,7 @@ jobs:
   # 0.99991, which conformance/asp-site/run-asp-conformance.ps1 downloads
   # pinned by SHA-256, verifies, and extracts (never runs its installer).
   # The script serves 127.0.0.1 only and returns the runner's exit code, so
-  # any of the 140 cases failing fails this job.
+  # any of the 147 cases failing fails this job.
   asp-conformance:
     runs-on: windows-2022
     steps:

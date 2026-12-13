@@ -77,6 +77,9 @@ lines.push('');
 lines.push('    Set paging = Server.CreateObject("Scripting.Dictionary")');
 lines.push(`    paging.Add "default_size", ${fixture.paging.default_size}`);
 lines.push(`    paging.Add "max_size", ${fixture.paging.max_size}`);
+if (fixture.paging.max_rows !== undefined && fixture.paging.max_rows !== null) {
+  lines.push(`    paging.Add "max_rows", ${Number(fixture.paging.max_rows)}`);
+}
 lines.push('    paging.Add "dialect", "offset_fetch"');
 lines.push('    cfg.Add "paging", paging');
 lines.push('');
@@ -131,6 +134,9 @@ function queryDefLine(name, query) {
   }
   if (query.timeout !== undefined && query.timeout !== null) {
     def = `JaQueryTimeout(${def}, ${Number(query.timeout)})`;
+  }
+  if (query.max_rows !== undefined && query.max_rows !== null) {
+    def = `JaQueryMaxRows(${def}, ${Number(query.max_rows)})`;
   }
   return `    queries.Add ${aspString(name)}, ${def}`;
 }
@@ -256,6 +262,14 @@ lines.push(
       '        queryDef.Add "timeout", timeoutSeconds',
       '    End If',
       '    Set JaQueryTimeout = queryDef',
+      'End Function',
+      '',
+      'Function JaQueryMaxRows(queryDef, maxRows)',
+      '    If JaIsDict(queryDef) Then',
+      '        If queryDef.Exists("max_rows") Then queryDef.Remove "max_rows"',
+      '        queryDef.Add "max_rows", maxRows',
+      '    End If',
+      '    Set JaQueryMaxRows = queryDef',
       'End Function',
       '',
       'Function JaArrayParams(queryDef, arrayParams)',

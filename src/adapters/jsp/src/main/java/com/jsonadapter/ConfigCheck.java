@@ -167,6 +167,14 @@ public final class ConfigCheck {
             problems.add("the configured default query timeout (queryTimeout) must be a positive integer in whole seconds.");
         }
 
+        // Unpaged read row caps (contract B.3/B.6): the adapter-wide
+        // paging.maxRows default and every per-query max_rows must be
+        // positive whole numbers when set (the 0 sentinel marks a
+        // present-but-invalid value). Unset means no cap.
+        if (config.pagingMaxRows != null && config.pagingMaxRows <= 0) {
+            problems.add("the configured default max_rows (paging.maxRows) must be a positive whole number.");
+        }
+
         // JSP pages with LIMIT/OFFSET only and has no paging dialect setting;
         // the rule is still written out for adapters that carry one (.NET
         // Paging.Dialect, Classic ASP paging.dialect) — see the other
@@ -203,6 +211,9 @@ public final class ConfigCheck {
         }
         if (query.timeout != null && query.timeout <= 0) {
             problems.add(name + ": timeout must be a positive integer in whole seconds.");
+        }
+        if (query.maxRows != null && query.maxRows <= 0) {
+            problems.add(name + ": max_rows must be a positive whole number.");
         }
         String sql = query.sql == null ? "" : query.sql;
         boolean hasSql = !sql.isBlank();

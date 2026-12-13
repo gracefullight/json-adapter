@@ -5,7 +5,10 @@
  * RFC 9457 problem details body and keeps the Response in `response`.
  * Transport failures use status 0 with the codes:
  * - network_error: fetch itself failed
- * - timeout: the request ran past its timeout
+ * - timeout: the request ran past its timeout (or a statement stopped by
+ *   the query's time limit, contract B.3.1)
+ * - too_many_rows: an unpaged read exceeded the server's max_rows cap
+ *   (contract B.6); page the read instead
  * - aborted: the caller's AbortSignal fired
  * - bad_response: the body was not valid JSON
  * - config_error: no endpoint was configured and none could be detected

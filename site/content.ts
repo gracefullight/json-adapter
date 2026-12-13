@@ -144,6 +144,7 @@ const enPages: Record<string, PageText> = {
     paragraphs: [
       'With page present, db.query resolves with { data, page } and page carries the applied page, size and total. Pass total: false to skip the COUNT entirely: the adapter fetches size + 1 rows and page carries hasMore instead of total — use it when you only need to know whether a next page exists.',
       'For deep pages, declare a keyset (1 to 3 ordered columns) on the server and pass after: null for the first page, then the previous response’s page.next for the next one. Keyset paging adds a row-value condition instead of a growing OFFSET, so rows inserted between pages cannot shift or repeat what you already saw. db.queryKeysetPages walks the whole set for you.',
+      'An unpaged read can also be capped on the server (max_rows, per query or as one adapter-wide paging default): if it yields more rows than the cap it answers 400 too_many_rows instead of the whole table — page it instead. Paged and keyset reads are never capped this way.',
     ],
   },
   write: {
@@ -246,6 +247,7 @@ const koPages: Record<string, PageText> = {
     paragraphs: [
       'page가 있으면 db.query는 { data, page }로 해결되고 page에는 적용된 page, size, total이 담깁니다. total: false를 주면 COUNT를 통째로 건너뜁니다. 어댑터가 size + 1행을 가져오고 page에는 total 대신 hasMore가 담깁니다. 다음 페이지가 있는지만 알면 될 때 쓰세요.',
       '깊은 페이지에는 서버에서 키셋(1~3개의 정렬된 열)을 선언하고 after: null로 첫 페이지를, 직전 응답의 page.next로 다음 페이지를 요청합니다. 키셋 페이징은 커지는 OFFSET 대신 row-value 조건을 더하므로, 페이지 사이에 삽입된 행이 이미 본 행을 밀거나 반복하지 않습니다. db.queryKeysetPages가 전체를 순회해 줍니다.',
+      '페이지 없는 읽기는 서버에서 제한할 수도 있습니다(max_rows — 쿼리별 또는 어댑터 전체 페이징 기본값 하나). 상한보다 많은 행이 나오면 테이블 전체 대신 400 too_many_rows가 돌아오니 페이징해서 읽으세요. 페이지 페이징과 키셋 페이징에는 이 제한이 적용되지 않습니다.',
     ],
   },
   write: {

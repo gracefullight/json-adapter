@@ -469,6 +469,9 @@ Function JaManifestQueryDef(entry)
         If entry.Exists("timeout") Then
             JaDictSet q, "timeout", JaDictGet(entry, "timeout", Empty)
         End If
+        If entry.Exists("max_rows") Then
+            JaDictSet q, "max_rows", JaDictGet(entry, "max_rows", Empty)
+        End If
         ' connection_string is never read from the manifest: connections
         ' are named there, never secret-bearing (contract B.3.2).
     End If
@@ -633,6 +636,81 @@ Function JaEffectiveTimeout(config, queryDef)
         End If
     End If
     JaEffectiveTimeout = JaDefaultTimeout(config)
+End Function
+
+' A configured row-cap value as a positive whole-number Long, or 0 when
+' unset/invalid (contract B.3/B.6). 0 means no cap; the configuration
+' check reports an invalid configured value, the request path treats it
+' as unset. Integers pass (CLng); a Double with a fractional part, a
+' string or anything else is invalid (0). Booleans never count (CDbl(True)
+' is -1, and CLng of a string reads digits the config never wrote). The
+' conversion happens in its own Resume Next block and the result is
+' compared after it, never in an If condition (an error inside an If
+' condition under Resume Next runs the Then branch).
+Function JaMaxRowsValue(value)
+    Dim num
+    JaMaxRowsValue = 0
+    If IsObject(value) Then Exit Function
+    If IsNull(value) Then Exit Function
+    If IsEmpty(value) Then Exit Function
+    If VarType(value) = vbBoolean Then Exit Function
+    On Error Resume Next
+    If VarType(value) = vbString Then
+        ' A string is never a configured cap: JaQueryMaxRows takes the
+        ' cap as a number, so a string here is a config mistake.
+        Err.Clear
+        On Error GoTo 0
+        Exit Function
+    End If
+    num = CDbl(value)
+    If Err.Number <> 0 Then
+        Err.Clear
+        On Error GoTo 0
+        Exit Function
+    End If
+    On Error GoTo 0
+    If num <> CLng(num) Then Exit Function
+    If CLng(num) < 1 Then Exit Function
+    JaMaxRowsValue = CLng(num)
+End Function
+
+' The adapter-wide default row cap (contract B.3/B.6): the "max_rows"
+' entry of the top-level "paging" Dictionary (the same place ASP keeps
+' default_size/max_size), or 0 (unset) when absent or invalid. The
+' Exists test comes first: reading a missing Dictionary key creates it.
+Function JaDefaultMaxRows(config)
+    Dim paging
+    JaDefaultMaxRows = 0
+    If config Is Nothing Then Exit Function
+    If Not config.Exists("paging") Then Exit Function
+    JaAssign paging, config("paging")
+    If Not JaIsDict(paging) Then Exit Function
+    If Not paging.Exists("max_rows") Then Exit Function
+    JaDefaultMaxRows = JaMaxRowsValue(paging("max_rows"))
+End Function
+
+' The effective unpaged-read row cap for one query (contract B.3/B.6).
+' Named JaEffectiveMaxRows, never JaQueryMaxRows: config.asp defines
+' the JaQueryMaxRows(queryDef, rows) builder helper, config.asp is
+' included after this file, and VBScript keeps the last definition of a
+' name -- the builder shadowed this reader and every execution failed.
+' The query's own "max_rows" entry when it is a positive whole number,
+' else the adapter-wide paging.max_rows default, else 0 (no cap). The
+' Exists test comes first and the own/default decision is nested (no
+' And combining an Exists read with its use: reading a missing key
+' creates it, and And does not short-circuit).
+Function JaEffectiveMaxRows(config, queryDef)
+    Dim own
+    JaEffectiveMaxRows = 0
+    If queryDef Is Nothing Then Exit Function
+    If queryDef.Exists("max_rows") Then
+        own = JaMaxRowsValue(queryDef("max_rows"))
+        If own > 0 Then
+            JaEffectiveMaxRows = own
+            Exit Function
+        End If
+    End If
+    JaEffectiveMaxRows = JaDefaultMaxRows(config)
 End Function
 
 ' Runs a read (B.2.1) over GET. Returns the success body Dictionary, or a
@@ -855,7 +933,7 @@ Function JaRunReadCore(config, name, paramsObj, filterObj, pageText, sizeText, t
     If wantsPaging Then
         Set execRes = JaExecutePaged(conn, sql, filterRes("fragment"), bindRes("bindings"), filterRes("values"), pageApplied, sizeApplied, wantTotal, config, JaEffectiveTimeout(config, queryDef))
     Else
-        Set execRes = JaExecuteRead(conn, sql, filterRes("fragment"), bindRes("bindings"), filterRes("values"), JaEffectiveTimeout(config, queryDef))
+        Set execRes = JaExecuteRead(conn, sql, filterRes("fragment"), bindRes("bindings"), filterRes("values"), JaEffectiveTimeout(config, queryDef), JaEffectiveMaxRows(config, queryDef))
     End If
     conn.Close
     Set conn = Nothing
@@ -865,6 +943,10 @@ Function JaRunReadCore(config, name, paramsObj, filterObj, pageText, sizeText, t
         If execRes.Exists("status") Then
             If CInt(execRes("status")) = 504 Then
                 Set JaRunReadCore = JaProblemBody(config, 504, "timeout", "Query timeout", execRes("error"))
+                Exit Function
+            End If
+            If CInt(execRes("status")) = 400 Then
+                Set JaRunReadCore = JaProblemBody(config, 400, "too_many_rows", "Too many rows", execRes("error"))
                 Exit Function
             End If
         End If
@@ -3795,9 +3877,14 @@ Function JaIsTimeoutError(conn, errNumber, errDescription, timeoutSeconds)
     End If
 End Function
 
-' Executes a plain read: { "data": rows }.
-Function JaExecuteRead(conn, sql, fragment, paramBindings, filterValues, timeoutSeconds)
-    Dim res, cmd, rs, rows, body, fv, extra
+' Executes a plain (unpaged) read: { "data": rows } (contract B.6). The
+' optional maxRows cap (0 = no cap; pass JaEffectiveMaxRows(config,
+' queryDef)) bounds it without rewriting the SQL: rows are read until
+' cap + 1 have been seen, then the statement is released and the result
+' carries status 400 / code "too_many_rows", which JaRunReadCore maps to
+' that problem. The recordset abandoned early is Closed here.
+Function JaExecuteRead(conn, sql, fragment, paramBindings, filterValues, timeoutSeconds, maxRows)
+    Dim res, cmd, rs, rows, body, fv, extra, cappedRes, overInfo, capText
     Set res = Server.CreateObject("Scripting.Dictionary")
     res.Add "error", ""
     res.Add "status", 500
@@ -3834,10 +3921,32 @@ Function JaExecuteRead(conn, sql, fragment, paramBindings, filterValues, timeout
     End If
     On Error GoTo 0
 
-    rows = JaRecordsetToArray(rs)
-    rs.Close
-    Set rs = Nothing
-    Set cmd = Nothing
+    If CLng(maxRows) > 0 Then
+        Set cappedRes = JaRecordsetToArrayCapped(rs, CLng(maxRows))
+        ' Always close the recordset, including the early-abandoned one.
+        rs.Close
+        Set rs = Nothing
+        Set cmd = Nothing
+        Set overInfo = Nothing
+        JaAssign overInfo, cappedRes("over")
+        If Not overInfo Is Nothing Then
+            ' Over the cap (contract B.6): the detail names the cap and
+            ' paging; JaProblemBody shows it only with debug on.
+            capText = CStr(JaDictGet(overInfo, "cap", CLng(maxRows)))
+            res("status") = 400
+            res("code") = "too_many_rows"
+            res("title") = "Too many rows"
+            res("error") = "read returned more than " & capText & " rows (max_rows); page the read instead"
+            Set JaExecuteRead = res
+            Exit Function
+        End If
+        JaAssign rows, cappedRes("rows")
+    Else
+        rows = JaRecordsetToArray(rs)
+        rs.Close
+        Set rs = Nothing
+        Set cmd = Nothing
+    End If
 
     Set body = Server.CreateObject("Scripting.Dictionary")
     body.Add "data", rows
@@ -4361,6 +4470,26 @@ Function JaCheckConfig(config)
         End If
     End If
 
+    ' Unpaged read row caps (contract B.3/B.6): the adapter-wide default
+    ' (paging.max_rows) and every per-query "max_rows" must be positive
+    ' whole numbers when set. JaMaxRowsValue is the single reading: 0
+    ' means unset OR invalid, so validity is tested against presence --
+    ' a present entry whose value reads 0 is invalid. The paging read
+    ' goes through JaDefaultMaxRows (the Exists-guarded shared reading),
+    ' never a bare config("paging")("max_rows") read.
+    If JaDefaultMaxRows(config) = 0 Then
+        Dim pagingForMaxRows
+        Set pagingForMaxRows = Nothing
+        If config.Exists("paging") Then
+            JaAssign pagingForMaxRows, config("paging")
+            If JaIsDict(pagingForMaxRows) Then
+                If pagingForMaxRows.Exists("max_rows") Then
+                    JaAddProblem problems, "the configured default max_rows (paging.max_rows) must be a positive whole number."
+                End If
+            End If
+        End If
+    End If
+
     ' The paging dialect (paging.dialect here and in .NET; the other
     ' adapters page with LIMIT/OFFSET only) must name a known dialect. An
     ' unknown value falls back to LIMIT at request time in .NET, so this
@@ -4396,6 +4525,11 @@ Function JaCheckConfig(config)
                 If queryDef.Exists("timeout") Then
                     If JaTimeoutValue(queryDef("timeout")) = 0 Then
                         JaAddProblem problems, CStr(qname) & ": timeout must be a positive integer in whole seconds."
+                    End If
+                End If
+                If queryDef.Exists("max_rows") Then
+                    If JaMaxRowsValue(queryDef("max_rows")) = 0 Then
+                        JaAddProblem problems, CStr(qname) & ": max_rows must be a positive whole number."
                     End If
                 End If
                 kind = CStr(JaDictGet(queryDef, "kind", ""))

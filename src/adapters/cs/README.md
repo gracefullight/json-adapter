@@ -143,13 +143,13 @@ same way (find-and-replace is enough):
   sends. Each query has `Kind` (`read` runs on GET, `write` on POST; a
   mismatch is refused with `405 wrong_method`), `Connection`, `Sql` with
   named `:name` placeholders, `Params` (the client parameter names it
-  accepts), and optional `ArrayParams`, `ServerParams`, `Filters`, `Keyset`
-  and `Timeout`.
+  accepts), and optional `ArrayParams`, `ServerParams`, `Filters`, `Keyset`,
+  `Timeout` and `MaxRows`.
 - `Manifest` (optional) — path to the shared query manifest (contract
   B.3.2: one neutral JSON file whose `queries` object holds the same
   definitions in the manifest's spelling — `kind`, `connection`, `sql`,
   `params`, `array_params`, `server_params`, `filters`, `keyset`,
-  `timeout`; the format is
+  `timeout`, `max_rows`; the format is
   [../../../docs/query-manifest.schema.json](../../../docs/query-manifest.schema.json)).
   The file holds no secrets — connections are named there and the
   connection strings stay in this configuration — so a site running .NET
@@ -194,7 +194,10 @@ same way (find-and-replace is enough):
   operators `eq, ne, lt, lte, gt, gte, in, notin, between, like` (strictly
   lowercase); filter bindings are named `:ja_f0…`, so request parameter
   names starting with `ja_f` are reserved and refused.
-- `Paging` — `DefaultSize` and `MaxSize` for reads, and `Dialect`
+- `Paging` — `DefaultSize` and `MaxSize` for reads, the optional `MaxRows`
+  default row cap for unpaged reads (a query's own `MaxRows` overrides it;
+  unset means no cap; over the cap answers `400 too_many_rows`, title
+  `Too many rows`), and `Dialect`
   (`limit` by default, or `offset_fetch` for SQL Server's
   `OFFSET … FETCH NEXT`). Reads page only when `page` is present:
   `page`/`size` must be integers (`page < 1`, `size < 1` or a non-integer
@@ -285,7 +288,7 @@ same way (find-and-replace is enough):
 Every failure is an RFC 9457 problem details document —
 `application/problem+json; charset=utf-8` with `type`, `title`, `status` and
 a stable `code`: `bad_request`, `unauthenticated`, `forbidden`,
-`unknown_query`, `wrong_method`, `batch_failed`, `too_large`,
+`unknown_query`, `wrong_method`, `batch_failed`, `too_many_rows`, `too_large`,
 `unsupported_type`, `server_error`, each with its one fixed title (contract
 B.7). `detail` is added only when `Debug` is on.
 A batch failure tied to one step also carries that step's zero-based index in

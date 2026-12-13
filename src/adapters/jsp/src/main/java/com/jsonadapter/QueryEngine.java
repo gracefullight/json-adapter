@@ -169,7 +169,7 @@ public final class QueryEngine {
                 return readKeyset(conn, sql.sql, sql.bindings, query, name, after, size, timeout);
             }
             if (page == null) {
-                return readRows(conn, sql.sql, sql.bindings, timeout);
+                return readRows(conn, sql.sql, sql.bindings, timeout, effectiveMaxRows(query));
             }
             return readPaged(conn, sql.sql, sql.bindings, page, size, wantTotal, timeout);
         } catch (JaException e) {
@@ -735,13 +735,35 @@ public final class QueryEngine {
 
     // --- execution -----------------------------------------------------------
 
-    private Map<String, Object> readRows(Connection conn, String sql, List<Object> bindings, int timeout) throws SQLException {
+    private Map<String, Object> readRows(Connection conn, String sql, List<Object> bindings, int timeout, Integer maxRows) throws SQLException {
         try (PreparedStatement stmt = conn.prepareStatement(sql)) {
             applyTimeout(stmt, timeout);
             bind(stmt, bindings);
             try (ResultSet rs = stmt.executeQuery()) {
                 Map<String, Object> out = new LinkedHashMap<>();
-                out.put("data", rows(rs));
+                if (maxRows == null) {
+                    out.put("data", rows(rs));
+                    return out;
+                }
+                // The unpaged row cap (contract B.6): read one row at a time
+                // and stop at the (cap + 1)-th; the SQL is never rewritten.
+                // Exactly cap rows succeeds. Throwing out of the
+                // try-with-resources closes the result set and statement.
+                List<Map<String, Object>> data = new ArrayList<>();
+                ResultSetMetaData meta = rs.getMetaData();
+                int cols = meta.getColumnCount();
+                while (rs.next()) {
+                    if (data.size() == maxRows) {
+                        throw problem(400, "too_many_rows", "Too many rows",
+                                "read returned more than " + maxRows + " rows (max_rows); page the read instead");
+                    }
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    for (int i = 1; i <= cols; i++) {
+                        row.put(meta.getColumnLabel(i), rs.getObject(i));
+                    }
+                    data.add(row);
+                }
+                out.put("data", data);
                 return out;
             }
         }
@@ -1508,6 +1530,21 @@ public final class QueryEngine {
         }
         return config != null && config.queryTimeout != null && config.queryTimeout > 0
                 ? config.queryTimeout : 0;
+    }
+
+    /**
+     * The effective unpaged-read row cap for one query (contract B.3/B.6):
+     * the query's own maxRows when positive, else the adapter-wide
+     * pagingMaxRows default, else null (no cap). An invalid configured
+     * value (the 0 sentinel) is treated as unset at request time; the
+     * configuration check reports it.
+     */
+    private Integer effectiveMaxRows(AdapterConfig.QueryConfig query) {
+        if (query != null && query.maxRows != null && query.maxRows > 0) {
+            return query.maxRows;
+        }
+        return config != null && config.pagingMaxRows != null && config.pagingMaxRows > 0
+                ? config.pagingMaxRows : null;
     }
 
     /** Applies the limit with Statement.setQueryTimeout (seconds); 0 leaves the driver default. */

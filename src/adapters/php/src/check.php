@@ -265,6 +265,23 @@ function ja_check_config(array $config): array
         }
     }
 
+    // Unpaged read row caps (contract B.3/B.6): the adapter-wide
+    // `paging.max_rows` default and every per-query `max_rows` must be
+    // positive whole numbers when set. Unset means no cap.
+    $defaultMaxRows = $config['paging']['max_rows'] ?? null;
+    if ($defaultMaxRows !== null && ja_max_rows_value($defaultMaxRows) === null) {
+        $problems[] = 'the configured default max_rows (paging.max_rows) must be a positive whole number.';
+    }
+    foreach ($queries as $name => $queryDef) {
+        if (!is_array($queryDef)) {
+            continue;
+        }
+        $maxRows = $queryDef['max_rows'] ?? null;
+        if ($maxRows !== null && ja_max_rows_value($maxRows) === null) {
+            $problems[] = (string) $name . ': max_rows must be a positive whole number.';
+        }
+    }
+
     // The paging dialect (an adapter that has one: .NET Paging.Dialect,
     // Classic ASP paging.dialect) must name a known dialect; PHP pages with
     // LIMIT/OFFSET only, so a `dialect` key here is not read. The check is

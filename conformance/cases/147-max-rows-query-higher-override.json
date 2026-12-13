@@ -1,0 +1,25 @@
+{
+  "name": "147-max-rows-query-higher-override",
+  "description": "A per-query max_rows higher than the adapter-wide default wins (contract B.3/B.6): cappedListWide caps at 10, so the 4 seeded users answer in full even though the adapter default is 3.",
+  "state": "seed",
+  "request": {
+    "method": "GET",
+    "query": { "name": "cappedListWide", "params": {} }
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff"
+    },
+    "body": {
+      "data": [
+        { "id": 1, "name": "alice", "age": 30, "status": "active" },
+        { "id": 2, "name": "bob", "age": 40, "status": "active" },
+        { "id": 3, "name": "carol", "age": 20, "status": "inactive" },
+        { "id": 4, "name": "dave", "age": 50, "status": "active" }
+      ]
+    }
+  }
+}

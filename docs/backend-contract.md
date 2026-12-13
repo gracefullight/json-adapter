@@ -580,6 +580,7 @@ A query definition MUST declare:
 | `filters` | for read queries that accept filters: the allowlisted column names |
 | `keyset` | optional, read queries only: the keyset (cursor) paging declaration — an ordered list of 1 to 3 `{ "column", "order" }` entries (`order` is `asc` or `desc`), in the adapter's config idiom (PHP/JSP `keyset`, .NET `Keyset`, Classic ASP `JaKeyset(def, Array(...))` wrapping a `JaQueryDef`) |
 | `timeout` | optional: a per-statement time limit in whole seconds for this query (B.3.1) — spelled `Timeout` in .NET configuration and declared with `JaQueryTimeout(def, seconds)` wrapping a `JaQueryDef` in Classic ASP; PHP and JSP use `timeout` |
+| `max_rows` | optional, read queries only: the row cap for an unpaged read of this query (B.6) — spelled `MaxRows` in .NET configuration and declared with `JaQueryMaxRows(def, rows)` wrapping a `JaQueryDef` in Classic ASP; PHP and JSP use `max_rows` |
 
 The configuration MAY also declare one default time limit that applies to
 every query of the adapter — one config idiom per adapter, the same
@@ -587,6 +588,14 @@ concept: PHP top-level `query_timeout`, .NET `JsonAdapter:QueryTimeout`,
 JSP a top-level `queryTimeout`, Classic ASP a top-level `query_timeout`
 config entry. A query's own `timeout` overrides the default. Neither set
 means no limit, exactly as before (B.3.1).
+
+The configuration MAY also declare one default row cap for unpaged reads
+that applies to every read query of the adapter — one config idiom per
+adapter, the same concept: PHP `paging.max_rows`, .NET
+`JsonAdapter:Paging:MaxRows`, JSP `paging.maxRows`, Classic ASP a
+`max_rows` entry in the `paging` dictionary. A query's own `max_rows`
+overrides the default. Neither set means no cap: an unpaged read answers
+every row the query yields, exactly as before (B.6).
 
 #### B.3.2. The shared query manifest
 
@@ -634,7 +643,7 @@ only, in exactly the concepts of this section:
 - The top level carries one member, `queries`: an object mapping each query
   name to its definition, with the same fields as B.3 (`kind`, `connection`,
   `sql`, `params`, `array_params`, `server_params`, `filters`, `keyset`,
-  `timeout`). `params`, `server_params`, `array_params` and `filters` default
+  `timeout`, `max_rows`). `params`, `server_params`, `array_params` and `filters` default
   to empty when absent, exactly as an inline definition that omits them.
 - The manifest holds **no secrets**: a query names its connection by name
   (`connection`), never by connection string. Each adapter keeps its
@@ -680,7 +689,8 @@ Rules, identical in every adapter:
   carrying a `queries` object. A query definition inside an otherwise
   parsable manifest that is not an object, or carries a field of the wrong
   shape (a `params` that is not an array of strings, a `timeout` that is not
-  a number, a `keyset` entry that is not an object), is treated as an absent
+  a number, a `max_rows` that is not a whole number, a `keyset` entry that is
+  not an object), is treated as an absent
   definition: the check reports it, and a request for that name answers
   `500 server_error` when the definition is present but unusable — adapters
   either drop the unusable field (leaving a definition the check then
@@ -1043,6 +1053,19 @@ Rules (one rule, no silent guessing):
   adapter applies this cap, the ASP adapter included.
 - `page.total` is the total number of rows matching the query and filters.
 - `size` without `page` is ignored (no paging envelope is returned).
+- An unpaged read MAY be capped (B.3): the adapter-wide `max_rows` default
+  in the paging settings, overridden by a query's own `max_rows`. Both are
+  positive whole numbers; unset means no cap and the read answers every row
+  the query yields, exactly as before. The cap applies only to the plain
+  `{ "data": [...] }` shape — GET reads, body reads (B.2.5) and each entry
+  of a batch read (B.2.6, where an over-cap entry gets its own problem and
+  the other entries are unaffected). It never applies to paged reads
+  (`page`/`size`) or keyset reads (`after`), which already have a size
+  maximum, nor to writes or batches of writes. The adapter does not rewrite
+  the SQL: it reads rows until `max_rows + 1` rows have been seen, then
+  stops, releases the statement and answers `400 too_many_rows` (B.7),
+  whose `detail` (debug only) names the cap and says the read should be
+  paged. A read with exactly `max_rows` rows succeeds.
 - The total count is computed over the same filtered query.
 - `total` (optional): `"true"` (the default) or `"false"` — the literal
   strings only, case-insensitive. Any other value (`"1"`, `"0"`, `"yes"`, `""`,
@@ -1209,6 +1232,7 @@ that code in every adapter, on the query and upload endpoints alike:
 | `idempotency_in_progress` | `Idempotency in progress` |
 | `upload_unclaimed` | `Upload not claimable` |
 | `timeout` | `Query timeout` |
+| `too_many_rows` | `Too many rows` |
 | `too_large` | `Upload too large` |
 | `unsupported_type` | `Unsupported type` |
 | `server_error` | `Server error` |
@@ -1230,6 +1254,7 @@ Error mapping:
 | 415 | `unsupported_type` | non-JSON `Content-Type` for a write body, or upload content type/extension not allowed / content sniffing rejects the file |
 | 500 | `server_error` | unexpected/internal failure, including a broken keyset declaration on a keyset read and a keyset column missing from (or NULL in) a result row |
 | 504 | `timeout` | a statement was stopped by the query's time limit (B.3.1), reported distinguishably by the driver (SQLSTATE, driver error number or exception type); in a batch the problem carries the step index, in a batch read only that entry fails; where no timeout can be told apart the failure stays `500 server_error` |
+| 400 | `too_many_rows` | an unpaged read (no `page`, no `after`) yielded more rows than the configured `max_rows` cap (B.3/B.6); in a batch read only that entry fails |
 
 Example (unknown query):
 
@@ -1830,7 +1855,12 @@ every adapter:
   (`500 server_error` at request time when a keyset read actually uses a
   broken declaration.)
 - A configured per-query `timeout` and the adapter-wide default time limit
-  (when set) are positive integers in whole seconds (B.3.1). On PHP, a limit
+  (when set) are positive integers in whole seconds (B.3.1).
+- A configured per-query `max_rows` and the adapter-wide default row cap
+  (when set) are positive whole numbers (B.3/B.6). At request time an
+  invalid value is treated as unset (no cap), exactly like an invalid
+  `timeout`.
+  On PHP, a limit
   configured for a driver with no enforcement mechanism (sqlite and every
   driver other than pgsql, mysql and sqlsrv) is reported as not enforced —
   the check never lets a site believe a limit holds where it does not.
@@ -1872,4 +1902,5 @@ no new settings, environment variables or switches.
 17. Keyset (cursor) paging (B.6): a read query may declare `keyset` — 1 to 3 ordered `{column, order}` entries (identifier-pattern columns, `asc`/`desc`; the columns MUST be `NOT NULL` and together unique — end with a unique key). The presence of `after` selects it (`after=`/`null` first page, `after=<cursor>`/`"<cursor>"` later pages; body/batch entries carry it as a JSON string or null); `size` defaults/clamps as in page paging. `after` beside `page` or beside `total` is `400`; `after` on a query without a keyset is `400`; a malformed cursor (not base64url of `{v:1, values:[...]}`, wrong version/arity, a non-scalar or null value) is `400`. Wrap the filtered SQL and add the portable condition `(c1 > ?) OR (c1 = ? AND c2 > ?)` per column direction (`<` for desc), `ORDER BY` the columns with their directions, and a `size + 1` limit in the paging dialect — all cursor values bound, never concatenated, no growing OFFSET, no page clamp, no COUNT. Answer `{data, page:{size, hasMore, next}}` with `next` the opaque cursor (base64url of `{v:1, values:[...]}`) of the last returned row when `hasMore`, else `null`; the cursor is unsigned by design (it can only move the caller's position inside rows its query/filters/server params already allow). A keyset column missing from or NULL in a result row, or a broken keyset declaration used by a keyset read, is `500 server_error`. The configuration check validates the declaration (shape, count, identifier, no duplicate column, direction, read-only).
 18. Query time limits (B.3.1): accept an optional per-query `timeout` and one adapter-wide default (same concept in each adapter's config idiom;unset means no limit, exactly as before; a query's own value wins). The configuration check requires positive integers in whole seconds. Apply the limit per statement with what the platform offers — JDBC `Statement.setQueryTimeout`, ADO.NET `DbCommand.CommandTimeout`, ADO `Command.CommandTimeout`; PHP/PDO has no portable timeout, so apply the database's own mechanism per driver (pgsql `SET LOCAL statement_timeout` inside a transaction, mysql `MAX_EXECUTION_TIME` for SELECTs, the sqlsrv query-timeout attribute) and never claim enforcement the driver does not provide (sqlite and others: not enforced, and the check/README say so). The COUNT and the page query each get the limit; bookkeeping statements never carry it. A statement the driver reports as stopped by the limit answers `504 timeout` (title `Query timeout`) — batch: transaction rolled back, problem carries `step`; batch read: only that entry fails — where it cannot be told apart the existing `500 server_error` stays. No timed-out statement leaves a transaction open: commit or roll back (or discard) on every path.
 19. Request ids (B.8): every response (success, problem, upload, replay) carries `X-Request-Id` — the request's `X-Request-Id` header verbatim when it is 1–64 characters from `A-Z a-z 0-9 . _ -`, otherwise a generated random id (32 lowercase hex from the platform's secure source; Classic ASP `JaRandomHex(16, config)`). The same id appears in every log line for the request and in the auth hook context (`requestId`; PHP/ASP `request_id`). Bodies gain no field.
-20. Shared query manifest (B.3.2): accept one optional manifest path setting (same concept per adapter: PHP top-level `manifest`, .NET `JsonAdapter:Manifest`, JSP top-level `queryManifest`, Classic ASP top-level `query_manifest`) naming a neutral JSON file whose `queries` object holds the query definitions (kind/connection/sql/params/server_params/array_params/filters/keyset/timeout; `param_types`/`row` type hints are generator-only and ignored at run time). Connections are named, never secret-bearing, in the manifest. Inline queries keep working alongside it; a name declared in both places is reported by the configuration check and answers `500 server_error`. A missing or unparsable manifest is reported by the check, makes manifest queries unavailable (`404 unknown_query`), and never breaks inline queries. The configuration check validates manifest queries with the same rules as inline ones.
+20. Shared query manifest (B.3.2): accept one optional manifest path setting (same concept per adapter: PHP top-level `manifest`, .NET `JsonAdapter:Manifest`, JSP top-level `queryManifest`, Classic ASP top-level `query_manifest`) naming a neutral JSON file whose `queries` object holds the query definitions (kind/connection/sql/params/server_params/array_params/filters/keyset/timeout/max_rows; `param_types`/`row` type hints are generator-only and ignored at run time). Connections are named, never secret-bearing, in the manifest. Inline queries keep working alongside it; a name declared in both places is reported by the configuration check and answers `500 server_error`. A missing or unparsable manifest is reported by the check, makes manifest queries unavailable (`404 unknown_query`), and never breaks inline queries. The configuration check validates manifest queries with the same rules as inline ones.
+21. Unpaged read row cap (B.3/B.6): accept an adapter-wide `max_rows` default in the paging settings (PHP `paging.max_rows`, .NET `Paging:MaxRows`, JSP `paging.maxRows`, Classic ASP `paging.max_rows`) and a per-query `max_rows` that overrides it (both positive whole numbers; unset means no cap, exactly as before; the configuration check reports any other value and request time treats it as unset). Apply it only to unpaged reads (the plain `{ "data": [...] }` shape: GET reads, body reads, batch-read entries — an over-cap entry fails alone with `400 too_many_rows`, title `Too many rows`, its `detail` naming the cap and paging under debug only); never to paged or keyset reads, writes or batch writes. Do not rewrite the SQL: read until `max_rows + 1` rows, then stop, release the statement and answer the problem; exactly `max_rows` rows succeeds.

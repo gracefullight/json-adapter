@@ -101,10 +101,16 @@ Function JaConfig()
 
     ' Read paging bounds.
     ' dialect: "limit" (MySQL/PostgreSQL/SQLite, default) or "offset_fetch" (SQL Server 2012+).
+    ' max_rows (optional): the row cap for unpaged reads (contract B.6); an
+    ' unpaged read yielding more rows than this answers 400 too_many_rows
+    ' ("Too many rows"). A query's own JaQueryMaxRows overrides it; unset
+    ' (the commented-out default here) means no cap. Paged and keyset reads
+    ' are never capped this way.
     Set paging = Server.CreateObject("Scripting.Dictionary")
     paging.Add "default_size", 20
     paging.Add "max_size", 100
     paging.Add "dialect", "limit"
+    ' paging.Add "max_rows", 1000
     cfg.Add "paging", paging
 
     ' Longest value list an in/notin filter may carry.
@@ -357,6 +363,22 @@ Function JaQueryTimeout(queryDef, timeoutSeconds)
     Set JaQueryTimeout = queryDef
 End Function
 
+' Declares the row cap of an unpaged read in whole rows (contract B.6):
+' an unpaged read of the query yielding more rows than this answers 400
+' too_many_rows ("Too many rows"). Chains onto a JaQueryDef result and
+' returns it, so existing five-argument JaQueryDef calls keep working
+' unchanged:
+'   queries.Add "listUsers", JaQueryMaxRows(JaQueryDef(...), 500)
+' Unset means the paging dictionary's "max_rows" default applies, and
+' both unset means no cap. Paged and keyset reads are never capped.
+Function JaQueryMaxRows(queryDef, maxRows)
+    If JaIsDict(queryDef) Then
+        If queryDef.Exists("max_rows") Then queryDef.Remove "max_rows"
+        queryDef.Add "max_rows", maxRows
+    End If
+    Set JaQueryMaxRows = queryDef
+End Function
+
 ' One keyset column (contract B.6): a { column, order } Dictionary where
 ' order is "asc" or "desc", for JaKeyset below.
 Function JaKeysetColumn(column, orderValue)
@@ -424,6 +446,11 @@ End Function
 Function JaV3QueryTimeout(queryDef, timeoutSeconds)
     JaLegacyHelperProblem "JaV3QueryTimeout was renamed to JaQueryTimeout: update config.asp"
     Set JaV3QueryTimeout = Server.CreateObject("Scripting.Dictionary")
+End Function
+
+Function JaV3QueryMaxRows(queryDef, maxRows)
+    JaLegacyHelperProblem "JaV3QueryMaxRows was renamed to JaQueryMaxRows: update config.asp"
+    Set JaV3QueryMaxRows = Server.CreateObject("Scripting.Dictionary")
 End Function
 
 ' Example auth hook. Copy into config.asp and set auth("enabled") = True when

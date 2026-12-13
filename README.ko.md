@@ -193,6 +193,12 @@ snapshot 격리 수준; SQL Server 등 다른 데이터베이스에서는 기본
 정확한 합계가 필요 없으면 SQL Server에서도 이 쪽을 권장합니다. `Page` 타입은 두 필드를
 그에 맞게 optional로 표시하며, 기본 요청은 변하지 않습니다.
 
+페이지 없는 조회는 서버에서 제한할 수도 있습니다. 어댑터 페이징 설정의
+`max_rows`는 쿼리별 `max_rows`가 덮어쓰며(계약 B.3/B.6, 각 어댑터 README
+참고), 상한보다 많은 행이 나오면 테이블 전체 대신 `400 too_many_rows`
+(제목 `Too many rows`)가 돌아오므로 페이징해서 읽어야 합니다. 페이지
+페이징과 키셋 페이징에는 적용되지 않고, 설정하지 않으면 제한이 없습니다.
+
 `configure` 없이도 엔드포인트는 스크립트가 서빙된 디렉터리에서 정해지므로 IIFE
 빌드는 이전처럼 동작합니다. ESM/CJS 번들에는 감지할 script 디렉터리가 없으므로 먼저
 엔드포인트를 설정해야 하며, 그렇지 않으면 `query`, `mutate`, `batch`, `upload`가 이를 설명하는
@@ -238,7 +244,7 @@ operation을 기준으로 키를 잡아야 합니다.
 각 어댑터의 설정 문법으로 다시 쓸 필요는 없습니다. **쿼리 매니페스트**
 (계약 B.3.2)는 쿼리 정의만 담는 하나의 중립 JSON 파일입니다(`queries`:
 각 쿼리의 `kind`, `connection`, `sql`, `params`, `server_params`,
-`array_params`, `filters`, `keyset`, `timeout`).
+`array_params`, `filters`, `keyset`, `timeout`, `max_rows`).
 [docs/query-manifest.schema.json](docs/query-manifest.schema.json)의 JSON
 Schema로 검증합니다. 비밀 정보는 담지 않습니다. connection은 이름으로
 지정하고, connection string과 자격 증명, 업로드와 멱등 설정은 지금처럼

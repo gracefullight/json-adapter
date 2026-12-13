@@ -4,7 +4,8 @@
   "debug": false,
   "paging": {
     "default_size": 2,
-    "max_size": 3
+    "max_size": 3,
+    "max_rows": 3
   },
   "filters": {
     "max_in_values": 3

@@ -238,11 +238,23 @@ public static partial class ConfigCheck
             problems.Add("the configured default query timeout (QueryTimeout) must be a positive integer in whole seconds.");
         }
 
+        // Unpaged read row caps (contract B.3/B.6): the adapter-wide
+        // Paging.MaxRows default and every per-query MaxRows must be
+        // positive whole numbers when set. Unset means no cap.
+        if (config.Paging.MaxRows is <= 0)
+        {
+            problems.Add("the configured default max_rows (Paging.MaxRows) must be a positive whole number.");
+        }
+
         foreach (var (name, queryDef) in config.Queries)
         {
             if (queryDef.Timeout is <= 0)
             {
                 problems.Add($"{name}: timeout must be a positive integer in whole seconds.");
+            }
+            if (queryDef.MaxRows is <= 0)
+            {
+                problems.Add($"{name}: max_rows must be a positive whole number.");
             }
             var kind = queryDef.Kind;
             if (kind is not ("read" or "write"))

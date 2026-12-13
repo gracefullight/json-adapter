@@ -79,6 +79,11 @@
           "minimum": 1,
           "description": "Optional per-statement time limit in whole seconds (contract B.3.1)."
         },
+        "max_rows": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Optional row cap for an unpaged read of this query (contract B.3/B.6): over the cap answers 400 too_many_rows. Overrides the adapter-wide paging default; unset means no cap."
+        },
         "param_types": {
           "type": "object",
           "additionalProperties": { "$ref": "#/$defs/scalarType" },

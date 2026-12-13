@@ -1,0 +1,40 @@
+{
+  "name": "143-max-rows-paged-unaffected",
+  "description": "The max_rows cap never applies to a paged read (contract B.6): the same query that answers too_many_rows unpaged once a 4th active user exists (case 142) pages normally and reports the seeded total.",
+  "state": "seed",
+  "request": {
+    "method": "GET",
+    "query": { "name": "listUsers", "params": {}, "page": 1, "size": 3 }
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff"
+    },
+    "body": {
+      "data": [
+        { "id": 1, "name": "alice", "age": 30, "status": "active" },
+        { "id": 2, "name": "bob", "age": 40, "status": "active" },
+        { "id": 3, "name": "carol", "age": 20, "status": "inactive" }
+      ],
+      "page": { "page": 1, "size": 3, "total": 4 }
+    }
+  },
+  "after": {
+    "method": "GET",
+    "query": { "name": "listActiveUsers", "params": {}, "page": 1, "size": 3 }
+  },
+  "expect_after": {
+    "status": 200,
+    "body": {
+      "data": [
+        { "id": 1, "name": "alice", "age": 30, "status": "active" },
+        { "id": 2, "name": "bob", "age": 40, "status": "active" },
+        { "id": 4, "name": "dave", "age": 50, "status": "active" }
+      ],
+      "page": { "page": 1, "size": 3, "total": 3 }
+    }
+  }
+}

@@ -1464,6 +1464,71 @@ for banned_example in ('cfg.Add "hosts"', 'cfg.Add "default_host"'):
 if "getUserV3" in config_example_text or "listUsersV3" in config_example_text:
     BAD.append(config_path + ": example query names must lose their marker (no getUserV3/listUsersV3)")
 
+# Unpaged read row cap (contract B.3/B.6): JaEffectiveMaxRows is the
+# request-path reader and JaQueryMaxRows the config builder helper --
+# VBScript keeps the last definition of a name across the include set
+# (config.asp is included after the inc files), so the adapter must
+# never define JaQueryMaxRows (the JaEffectiveTimeout lesson). The cap
+# reads rows until cap + 1 through JaRecordsetToArrayCapped (never
+# past the extra row, the abandoned recordset always Closed), an
+# over-cap read answers 400 too_many_rows (title "Too many rows"), the
+# manifest carries max_rows, and the configuration check reports a
+# non-positive default or per-query value through JaMaxRowsValue.
+engine_for_cap = read_text(engine_path)
+if re.search(r"Function JaQueryMaxRows\s*\(", engine_for_cap):
+    BAD.append(engine_path + ": JaQueryMaxRows must not be defined in the adapter (the config builder helper owns the name; the effective-cap reader is JaEffectiveMaxRows)")
+check(engine_path, "Function JaEffectiveMaxRows(config, queryDef)", "effective max_rows reader under its non-colliding name")
+check(engine_path, "Function JaMaxRowsValue(value)", "whole-number max_rows reading (0 = unset/invalid)")
+check(engine_path, "Function JaDefaultMaxRows(config)", "adapter-wide paging.max_rows default reader")
+check(engine_path, "JaEffectiveMaxRows(config, queryDef)", "an unpaged read must pass its effective cap to JaExecuteRead")
+exec_for_cap = read_text(exec_path)
+capped_match = re.search(r"Function JaRecordsetToArrayCapped.*?End Function", exec_for_cap, re.S)
+if not capped_match:
+    BAD.append(exec_path + ": JaRecordsetToArrayCapped not found (the capped unpaged-read row reader)")
+else:
+    capped_body = capped_match.group(0)
+    for needle, why in (
+        ("rowCount >= capValue", "the capped reader must stop at the (cap + 1)-th row"),
+        ("Exit Do", "the capped reader must abandon the recordset at the extra row, never reading past it"),
+        ('dict.Add CStr(fld.Name)', "the capped reader must keep JaRecordsetToArray's single-read field shape"),
+    ):
+        if needle not in capped_body:
+            BAD.append(exec_path + ": JaRecordsetToArrayCapped: " + why + ": " + needle)
+    if "JaAssign val, fld.Value" not in capped_body:
+        BAD.append(exec_path + ": JaRecordsetToArrayCapped must read each field once into a local (MSDASQL long fields raise on a second read)")
+execute_read_match = re.search(r"Function JaExecuteRead\(.*?End Function", engine_for_cap, re.S)
+if not execute_read_match:
+    BAD.append(engine_path + ": JaExecuteRead not found")
+else:
+    execute_read_body = execute_read_match.group(0)
+    for needle, why in (
+        ("JaRecordsetToArrayCapped(rs, CLng(maxRows))", "a capped unpaged read must read through JaRecordsetToArrayCapped with a CLng cap"),
+        ('res("code") = "too_many_rows"', "an over-cap read must carry the too_many_rows code"),
+        ('res("title") = "Too many rows"', "an over-cap read must carry the fixed Too many rows title"),
+        ('res("status") = 400', "an over-cap read must carry status 400"),
+        ("rs.Close", "the recordset abandoned early on an over-cap read must be Closed"),
+    ):
+        if needle not in execute_read_body:
+            BAD.append(engine_path + ": JaExecuteRead: " + why + ": " + needle)
+    if "CInt(maxRows)" in execute_read_body:
+        BAD.append(engine_path + ": JaExecuteRead must read the cap with CLng, never CInt (a client/config-controlled count overflows above 32767)")
+if 'JaProblemBody(config, 400, "too_many_rows", "Too many rows", execRes("error"))' not in engine_for_cap:
+    BAD.append(engine_path + ": JaRunReadCore must map an over-cap read to 400 too_many_rows (title Too many rows)")
+if 'JaDictSet q, "max_rows", JaDictGet(entry, "max_rows", Empty)' not in engine_for_cap:
+    BAD.append(engine_path + ": JaManifestQueryDef must carry a manifest max_rows into the query definition")
+if "JaMaxRowsValue(queryDef(" not in engine_for_cap or "JaDefaultMaxRows(config)" not in engine_for_cap:
+    BAD.append(engine_path + ": JaCheckConfig must report a non-positive default and per-query max_rows through JaMaxRowsValue")
+check(config_path, "Function JaQueryMaxRows(queryDef, maxRows)", "JaQueryMaxRows config builder helper")
+check(config_path, '"max_rows"', "example paging.max_rows entry (commented, unset by default)")
+generator_for_cap = read_text(os.path.join(REPO_ROOT, "conformance", "generate-asp-config.mjs"))
+for needle, why in (
+    ("fixture.paging.max_rows", "the generated config must carry the fixture's adapter-wide max_rows"),
+    ("JaQueryMaxRows", "the generated config must declare a per-query max_rows through JaQueryMaxRows"),
+    ("query.max_rows", "the generated config must read each query's max_rows from the shared manifest"),
+):
+    if needle not in generator_for_cap:
+        BAD.append(os.path.join(REPO_ROOT, "conformance", "generate-asp-config.mjs") + ": " + why + ": " + needle)
+
 if BAD:
     print("\n".join(BAD))
     sys.exit(1)
