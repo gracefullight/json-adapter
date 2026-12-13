@@ -36,19 +36,21 @@ JsonAdapter는 jQuery를 요구하지 않습니다. 요청은 `fetch`와 native 
 
 ## 설치
 
-패키지는 아직 npm에 없습니다: 범위 없는 `json-adapter` 이름은 다른 패키지가
-쓰고 있습니다. 배포 전까지는 GitHub에서 설치하세요(설치 중에 빌드가 실행되어
-그 후에는 `dist/`가 있습니다):
+패키지는 npm 레지스트리에 배포되지 않으므로
+`npm install @gracefullight/json-adapter`는 동작하지 않습니다. 대신
+GitHub에서 설치하세요. 패키지의 `prepare` 스크립트가 설치 중에
+`npm run build`를 실행하므로 그 후에는 `dist/`가 있습니다:
 
 ``` bash
 npm install github:gracefullight/json-adapter
 ```
 
-배포 후에는:
-
-``` bash
-npm install @gracefullight/json-adapter
-```
+번들러도 npm도 쓰지 않는다면 최신 GitHub 릴리스에서 IIFE 빌드
+[`json-adapter.js`](https://github.com/gracefullight/json-adapter/releases/latest/download/json-adapter.js)를
+다운로드해 자신의 origin에서 서빙해도 됩니다(같은 origin이어야 하는 이유는
+[요청이 향하는 경로](#요청이-향하는-경로)를 참고하세요). 같은 릴리스에
+`json-adapter.mjs`, `json-adapter.cjs`, 타입 선언(`json-adapter-types-<tag>.tar.gz`),
+`SHA256SUMS`도 함께 실립니다.
 
 ESM / 번들러:
 
@@ -424,6 +426,22 @@ npm run build
 개발·테스트하는 버전이지 라이브러리의 요구사항이 아닙니다. CI
 (`.github/workflows/ci.yml`)는 hk 검사, 타입 검사, test suite, build를 Node 26에서
 실행합니다.
+
+### 릴리스
+
+릴리스는 [release-please](https://github.com/googleapis/release-please)가
+자동화합니다(`.github/workflows/release.yml`, 설정은
+`release-please-config.json`과 `.release-please-manifest.json`). `main`에는
+Conventional Commits로 커밋하면 됩니다. release-please가 다음 버전 범프
+(`package.json`, `package-lock.json`, `CHANGELOG.md`)를 담은 릴리스 pull
+request를 계속 갱신하고, 그 PR을 병합하면 릴리스가 만들어지며 워크플로가
+번들을 빌드해 GitHub 릴리스에 첨부합니다. npm에는 아무것도 배포되지 않습니다.
+버전 범프 PR, 태그, 릴리스를 손으로 만드는 절차는 없습니다.
+
+기본 `GITHUB_TOKEN`으로 열린 pull request는 다른 워크플로를 시작하지 않으므로
+릴리스 PR에서는 CI가 혼자 실행되지 않습니다. 검사가 필요하면 그 PR을 사람으로
+닫았다 다시 열거나, 그 브랜치에 빈 커밋을 푸시하세요
+(`git commit --allow-empty -m "ci: trigger checks"`).
 
 # TODO
 

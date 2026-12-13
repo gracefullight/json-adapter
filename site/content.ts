@@ -115,7 +115,7 @@ const enPages: Record<string, PageText> = {
     intro:
       'Install the client, then point it at your adapter endpoint with db.configure().',
     paragraphs: [
-      'ESM / bundlers: import * as db from "@gracefullight/json-adapter". Script tag: the IIFE build exposes a global db. configure() merges settings — endpoint, uploadEndpoint, headers (an object or a per-request function, handy for a CSRF token), credentials, timeout, logLevel, and a custom fetch.',
+      'The package is not on npm, so install it from GitHub: npm install github:gracefullight/json-adapter (the install runs the build), then import * as db from "@gracefullight/json-adapter" in ESM / bundlers. For a script tag, download json-adapter.js from the latest GitHub release and serve it from your own origin — the IIFE build exposes a global db. configure() merges settings — endpoint, uploadEndpoint, headers (an object or a per-request function, handy for a CSRF token), credentials, timeout, logLevel, and a custom fetch.',
       'Without configure(), the endpoint is derived from the directory the script was served from, so the IIFE build keeps working as before. In a bundle there is no detectable script directory, so configure an endpoint first. Every example on this site uses the same pattern: db.configure({ endpoint: "…/json_adapter.php", fetch: simulatedBackend }) with the simulated backend standing in for the real adapter.',
       'A runnable real deployment lives in examples/quickstart-php: two commands with only PHP installed, including this page’s list/add/edit pattern against the real PHP adapter.',
     ],
@@ -217,7 +217,7 @@ const koPages: Record<string, PageText> = {
     intro:
       '클라이언트를 설치하고 db.configure()로 어댑터 엔드포인트를 가리킵니다.',
     paragraphs: [
-      'ESM/번들러에서는 import * as db from "@gracefullight/json-adapter"를 쓰고, script 태그에서는 IIFE 빌드가 전역 db를 노출합니다. configure()는 설정을 병합합니다. endpoint, uploadEndpoint, headers(객체 또는 요청마다 호출되는 함수 — CSRF 토큰을 실어 보낼 때 유용합니다), credentials, timeout, logLevel, 커스텀 fetch가 있습니다.',
+      '패키지는 npm에 없으므로 GitHub에서 설치합니다. npm install github:gracefullight/json-adapter(설치 중에 빌드가 실행됩니다) 뒤에 ESM/번들러에서는 import * as db from "@gracefullight/json-adapter"를 씁니다. script 태그에서는 최신 GitHub 릴리스에서 json-adapter.js를 내려받아 자신의 origin에서 서빙합니다. IIFE 빌드가 전역 db를 노출합니다. configure()는 설정을 병합합니다. endpoint, uploadEndpoint, headers(객체 또는 요청마다 호출되는 함수 — CSRF 토큰을 실어 보낼 때 유용합니다), credentials, timeout, logLevel, 커스텀 fetch가 있습니다.',
       'configure()를 호출하지 않으면 엔드포인트는 스크립트가 서빙된 디렉터리에서 유도되므로 IIFE 빌드는 예전처럼 동작합니다. 번들에는 감지할 스크립트 디렉터리가 없으니 엔드포인트를 먼저 설정하세요. 이 사이트의 모든 예시는 같은 패턴을 씁니다. db.configure({ endpoint: "…/json_adapter.php", fetch: simulatedBackend }) — 실제 어댑터 대신 시뮬레이션 백엔드가 들어간 것입니다.',
       '실제 배포를 그대로 실행할 수 있는 예시는 examples/quickstart-php에 있습니다. PHP만 설치하면 두 명령으로 실행됩니다. 이 페이지의 목록/추가/편집 패턴이 실제 PHP 어댑터를 상대로 동작합니다.',
     ],
