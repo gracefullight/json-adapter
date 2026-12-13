@@ -88,6 +88,50 @@ level") and recognisable 2.x settings or query definitions ("2.x settings
 are no longer supported: \<which\>"). The old shapes are never read — no
 alias, no fallback, no merge.
 
+### Sites that implement `IJsonAdapterAuth` or reference adapter types
+
+The auth interface changed: every site that implements `IJsonAdapterAuth`
+must update its hook before upgrading — the old three methods are gone and
+there is one method to implement instead. This will not compile against
+the old signatures; there is no compatibility shim.
+
+Before:
+
+```csharp
+Task<bool> AuthorizeAsync(JsonAdapterAuthContext context, CancellationToken cancellationToken = default);
+Task<JsonAdapterAuthResult> AuthorizeV3Async(JsonAdapterAuthContext context, CancellationToken cancellationToken = default); // default: wraps AuthorizeAsync
+Task<JsonAdapterAuthOutcome> AuthorizeV3OutcomeAsync(JsonAdapterAuthContext context, CancellationToken cancellationToken = default); // default: wraps AuthorizeV3Async
+```
+
+After (the one method to implement):
+
+```csharp
+Task<JsonAdapterAuthOutcome> AuthorizeOutcomeAsync(JsonAdapterAuthContext context, CancellationToken cancellationToken = default);
+```
+
+The one-line change a site has to make: rename its hook method to
+`AuthorizeOutcomeAsync` and return a `JsonAdapterAuthOutcome` instead of a
+`bool` or a bare enum. For example, a boolean hook that returned
+`Task.FromResult(allowed)` now returns
+`Task.FromResult(new JsonAdapterAuthOutcome { Result = allowed ? JsonAdapterAuthResult.Allow : JsonAdapterAuthResult.Deny })`,
+and a hook that overrode `AuthorizeV3OutcomeAsync` to supply server
+parameters only renames the method (its `JsonAdapterAuthOutcome` return is
+unchanged). `JsonAdapterAuthContext.Operation` is now always set
+(`read`/`write`/`upload`; it was null on 2.x calls), and `RequestId`
+always carries the request id.
+
+Other public types a site may reference in its own code were renamed the
+same way (find-and-replace is enough):
+
+| Before | After |
+| --- | --- |
+| `JsonAdapterV3QueryOptions` | `JsonAdapterQueryOptions` |
+| `JsonAdapterV3Options` (the `options.V3` block) | deleted — its members (`Connections`, `Queries`, `Manifest`, `QueryTimeout`, …) now sit directly on `JsonAdapterOptions` |
+| `JsonAdapterHostOptions` and the 2.x `JsonAdapterQueryOptions` shape (`Sql`/`Write`/`Custom`/`Filters`) | deleted — use `JsonAdapterConnectionOptions` and the current `JsonAdapterQueryOptions` (`Kind`/`Connection`/`Sql`/`Params`/…) |
+| `QueryEngineV3` | `QueryEngine` |
+| `V3ConfigCheck` | `ConfigCheck` |
+| `JaV3Response` | `JaResponse` |
+
 ## Config
 
 `appsettings.json` documents every key. The short version:
@@ -275,7 +319,7 @@ concurrent requests sharing one session no longer queue the way PHP's or
 Classic ASP's session lock queues them — keep the read cheap and do not
 hold a session lock across the database work.
 
-The hook's `AuthorizeOutcomeAsync` returns a `JsonAdapterAuthOutcome` whose
+Sites upgrading a hook written against the old `AuthorizeAsync` / `AuthorizeV3Async` / `AuthorizeV3OutcomeAsync` methods: see "Sites that implement `IJsonAdapterAuth`" above for the old and new signatures and the one-line change. The hook's `AuthorizeOutcomeAsync` returns a `JsonAdapterAuthOutcome` whose
 `Result` — `Allow`, `Deny` or `Unauthenticated` — decides between running
 the request, `403 forbidden` and `401 unauthenticated`. Reads may also
 arrive in a POST body (contract B.2.5) or as batch-read entries (B.2.6):

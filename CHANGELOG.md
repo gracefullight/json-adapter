@@ -41,6 +41,22 @@ Deployed 2.x pages must move to the promise API before the server is
 upgraded, or stay on 3.3.0, because `X-JA-Version: 2` requests are refused
 with `400 bad_request` after the upgrade.
 
+Sites that implement `IJsonAdapterAuth` must change their hook: the old
+`Task<bool> AuthorizeAsync(...)`, `AuthorizeV3Async(...)` and
+`AuthorizeV3OutcomeAsync(...)` methods are replaced by the single
+`Task<JsonAdapterAuthOutcome> AuthorizeOutcomeAsync(JsonAdapterAuthContext context, CancellationToken cancellationToken = default)`.
+The one-line change is to rename the hook method to
+`AuthorizeOutcomeAsync` and return a `JsonAdapterAuthOutcome` (for a
+boolean hook: `new JsonAdapterAuthOutcome { Result = allowed ? JsonAdapterAuthResult.Allow : JsonAdapterAuthResult.Deny }`);
+`JsonAdapterAuthContext.Operation` is now always set. Other public types
+were renamed likewise — `JsonAdapterV3QueryOptions` ->
+`JsonAdapterQueryOptions`, `JsonAdapterV3Options` deleted (its members now
+sit on `JsonAdapterOptions`), the 2.x `JsonAdapterHostOptions` deleted,
+`QueryEngineV3` -> `QueryEngine`, `V3ConfigCheck` -> `ConfigCheck`,
+`JaV3Response` -> `JaResponse`. The .NET adapter README's "Sites that
+implement `IJsonAdapterAuth` or reference adapter types" section shows the
+old and new signatures side by side.
+
 
 * The legacy v2 protocol in the JSP adapter (`src/adapters/jsp/`): the v2
   engine, the `ja_type`/`ja_param`/`ja_filter`/`ja_host` request shape, the
