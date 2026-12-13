@@ -1,6 +1,6 @@
 # JsonAdapter JSP adapter
 
-Jakarta Servlet 6 (Java 21) backend adapter for [JsonAdapter](../../../README.md). It implements the shared [backend contract](../../../docs/backend-contract.md) for both protocol versions: v2 (legacy, [OpenAPI](../../../docs/openapi.yaml)) and v3 (JsonAdapter 3.0, [OpenAPI](../../../docs/openapi-v3.yaml)).
+Jakarta Servlet 6 (Java 21) backend adapter for [JsonAdapter](../../../README.md). It implements the shared [backend contract](../../../docs/backend-contract.md) ([OpenAPI](../../../docs/openapi-v3.yaml)).
 
 ## What it provides
 
@@ -40,9 +40,9 @@ The same servlet also answers `/json_adapter.php` and `/upload.php` for compatib
 
 The JSON config mirrors the PHP reference (`src/adapters/php/config.example.php`). Comments and trailing commas are accepted in JSON config files:
 
-- `defaultHost`: host used when a request omits `ja_host`, and the fallback connection for v3 queries without `connection`.
+- `defaultHost`: the fallback connection for queries without `connection`.
 - `auth.hook`: fully qualified class name implementing `com.jsonadapter.JsonAdapterAuth` (boolean) or `com.jsonadapter.JsonAdapterAuthorizer` (three-value); if it implements both, the authorizer is used. When `null`, reads run without the hook but every write and every upload is refused. When set, the hook is called for reads, writes, and uploads.
-- `paging.defaultSize` / `paging.maxSize`: paging bounds (v2 caps the page at 10000; v3 validates page/size strictly).
+- `paging.defaultSize` / `paging.maxSize`: paging bounds (page/size are validated strictly; the page is capped at 10000).
 - `filters.maxInValues`: maximum values allowed in `in`/`notin` filters.
 - `hosts.<name>.dsn|user|password`: JDBC connection settings (a fresh
   `DriverManager` connection per request). Or set
@@ -53,28 +53,28 @@ The JSON config mirrors the PHP reference (`src/adapters/php/config.example.php`
   `dsn`/`user`/`password` are ignored for that host. Existing `dsn`
   configs keep working unchanged; the properties format accepts either
   `host.dsn`/`host.user`/`host.password` or `host.jndiDataSource`.
-- `hosts.<name>.queries.<name>`: allowlisted SQL (`sql`) plus, for v2, `write`, `custom`, and `filters` (allowed columns for dynamic filters); for v3, `kind` (`read`/`write`), `connection`, `params` (allowed parameter names) and `filters` (allowed filter columns).
+- `hosts.<name>.queries.<name>`: allowlisted SQL (`sql`) plus `kind` (`read`/`write`), `connection`, `params` (allowed parameter names) and `filters` (allowed filter columns).
 
 ### Auth hook
 
 Two hook interfaces are supported:
 
-- `JsonAdapterAuth` (the v2 hook): `boolean allow(context, request)`. It keeps working unchanged; `true` maps to `ALLOW` and `false` to `DENY`, so it never produces 401.
+- `JsonAdapterAuth`: `boolean allow(context, request)`. `true` maps to `ALLOW` and `false` to `DENY`, so it never produces 401.
 - `JsonAdapterAuthorizer`: `AuthResult authorize(context, request)`, returning one of three values (the Java form of the PHP hook's `true`/`false`/`null`):
 
 | Result | Meaning |
 | --- | --- |
 | `AuthResult.ALLOW` | the request proceeds |
-| `AuthResult.DENY` | 403 forbidden (v3) / `unauthorized` (v2) |
-| `AuthResult.UNAUTHENTICATED` | 401 unauthenticated (v3); refused like a deny in v2 |
+| `AuthResult.DENY` | 403 forbidden |
+| `AuthResult.UNAUTHENTICATED` | 401 unauthenticated |
 
 Use the boolean `JsonAdapterAuth` for a simple allow/deny decision; use `JsonAdapterAuthorizer` when the adapter must distinguish "not logged in" (401) from "logged in but forbidden" (403). If a configured class implements both, the authorizer wins.
 
 A hook may additionally implement `JsonAdapterServerParams` (`Map<String, Object> serverParams(context, request)`) to supply server parameter values (contract B.4) alongside an `ALLOW` decision: the adapter calls it only after `ALLOW` and binds the returned scalars to the query's declared `server_params` through the same named-parameter path as client values, for reads and writes. Hooks that do not implement it supply nothing and keep working unchanged; a declared server parameter with no supplied scalar is refused with `403 forbidden` and the query never runs. A client that sends a server parameter name is refused with `400 bad_request`; server values never appear in responses or problem details when debug is off.
 
-A hook that throws is treated as `DENY` (logged server-side; the message only reaches the client when `debug` is on). When no hook is configured, v3 and v2 reads run and writes/uploads are refused.
+A hook that throws is treated as `DENY` (logged server-side; the message only reaches the client when `debug` is on). When no hook is configured, reads run and writes/uploads are refused.
 
-The hook receives a context map with `method`, `operation` (`read` / `write` / `upload`), `name` (query name, absent for uploads), `headers`, and the v2 compatibility fields `isWrite`/`is_write` and `server`, plus the `HttpServletRequest`. Reads may also arrive in a POST body (contract B.2.5) or as batch-read entries (B.2.6): the hook is then called per read with `operation` `read`, `is_write` false and `method` `POST` — key the hook on the operation, not the HTTP method.
+The hook receives a context map with `method`, `operation` (`read` / `write` / `upload`), `name` (query name, absent for uploads), `headers`, plus `isWrite`/`is_write` and `server`, plus the `HttpServletRequest`. Reads may also arrive in a POST body (contract B.2.5) or as batch-read entries (B.2.6): the hook is then called per read with `operation` `read`, `is_write` false and `method` `POST` — key the hook on the operation, not the HTTP method.
 
 For writes, enforce same-origin with an exact origin comparison (never a prefix/substring match). Take the `Origin` header, or else the scheme + host + port parsed from `Referer`, and compare it with strict equality against a configured allowlist; refuse the write when neither header is present.
 
@@ -134,13 +134,13 @@ Configure it as:
 }
 ```
 
-## Protocol v3
+## Protocol
 
-v3 is the default protocol: a request without the `X-JA-Version` header (or with `X-JA-Version: 3`) is v3. `X-JA-Version: 2` selects the legacy v2 behavior; any other present value is refused with `400 bad_request`. Both versions share the same endpoint files.
+A request without the `X-JA-Version` header (or with `X-JA-Version: 3`) is served; any other present value is refused with `400 bad_request`.
 
-### v3 query configuration
+### Query configuration
 
-A v3 query is a normal entry in `hosts.<name>.queries` that declares `kind`:
+A query is an entry in `hosts.<name>.queries` that declares `kind`:
 
 | Field | Meaning |
 | --- | --- |
@@ -153,20 +153,20 @@ A v3 query is a normal entry in `hosts.<name>.queries` that declares `kind`:
 | `filters` | allowed filter columns (read queries only) |
 
 ```json
-"v3GetUser": {
+"getUser": {
   "kind": "read",
   "connection": "main",
   "sql": "SELECT id, name, age FROM users WHERE id = :id",
   "params": ["id"]
 },
-"v3ListUsers": {
+"listUsers": {
   "kind": "read",
   "connection": "main",
   "sql": "SELECT id, name, age FROM users WHERE {filters} ORDER BY id",
   "params": [],
   "filters": ["id", "name", "age"]
 },
-"v3InsertUser": {
+"insertUser": {
   "kind": "write",
   "connection": "main",
   "sql": "INSERT INTO users (name, age) VALUES (:name, :age)",
@@ -174,26 +174,25 @@ A v3 query is a normal entry in `hosts.<name>.queries` that declares `kind`:
 }
 ```
 
-v2 entries (`write`, `custom`, positional `?`) keep working unchanged, and a query may be used by both versions when its SQL fits both placeholder styles.
 
 **Shared manifest**: point the top-level `queryManifest` setting at one
-neutral JSON file whose `queries` object holds the same v3 definitions
+neutral JSON file whose `queries` object holds the same definitions
 (contract B.3.2; the format is
 [../../../docs/query-manifest.schema.json](../../../docs/query-manifest.schema.json)),
 and this adapter loads them at config-load time, onto the host each query's
 `connection` names. The file holds no secrets — connections are named there
 and the DSNs/credentials stay in this config — so a site running JSP and
-another adapter writes the queries once. Inline v3 entries keep working
+another adapter writes the queries once. Inline entries keep working
 alongside it; a name declared in both places is reported by the
 configuration check and answers `500 server_error`, and a missing or
 unparsable manifest is reported by the check and makes only the manifest
 queries unavailable (inline ones keep serving). Manifest queries are
 validated by the check with the same rules as inline ones.
 
-### v3 requests and responses
+### Requests and responses
 
 ```text
-GET /json_adapter.php?name=v3ListUsers&params=%7B%7D&filter=%5B%7B%22column%22%3A%22age%22%2C%22op%22%3A%22gte%22%2C%22value%22%3A18%7D%5D&page=1&size=20
+GET /json_adapter.php?name=listUsers&params=%7B%7D&filter=%5B%7B%22column%22%3A%22age%22%2C%22op%22%3A%22gte%22%2C%22value%22%3A18%7D%5D&page=1&size=20
 X-JA-Version: 3
 ```
 
@@ -202,7 +201,7 @@ POST /json_adapter.php
 X-JA-Version: 3
 Content-Type: application/json; charset=utf-8
 
-{ "name": "v3InsertUser", "params": { "name": "Ada", "age": 36 } }
+{ "name": "insertUser", "params": { "name": "Ada", "age": 36 } }
 ```
 
 ```text
@@ -220,7 +219,7 @@ POST /upload.php            (multipart/form-data, X-JA-Version: 3)
 - A `{ "batch": [ step, ... ] }` POST body runs 1 to 50 write steps in ONE JDBC transaction on one connection (`setAutoCommit(false)`, commit or rollback on every path): the auth hook runs for every step and every step's parameters are validated before the transaction starts. A step may declare `expect: { "affected": n }` (a mismatch rolls the batch back with `409 batch_failed`), and a parameter value may be `{ "$insertId": k }` to bind an earlier step's insert id (the only object allowed as a parameter value, and only inside a batch). Every batch failure tied to one step carries its zero-based index in a `step` field; success answers `{ "results": [ { "affected": 1, ... }, ... ] }`. Statements that commit implicitly (for example MySQL DDL) cannot be rolled back. See contract B.2.3.
 - A write or batch `POST` may carry an `Idempotency-Key: <key>` header (1 to 128 visible ASCII characters; anything else is `400 bad_request`). Name the host's idempotency table in that host's config (`idempotency_table` on the host entry; a properties config uses `host.idempotency_table`) — the site creates the table (key primary key, request fingerprint, stored response body, created-at; see contract B.2.4 for the CREATE TABLE examples and a cleanup statement to schedule), and the adapter never creates or cleans it. The key row commits or rolls back with the write on the same connection: a repeat with the same fingerprint answers the stored body with `Idempotency-Replayed: true` and runs nothing (auth still runs first), a different fingerprint is `409 idempotency_mismatch`, a key whose first request is still running is `409 idempotency_in_progress`, and a keyed request whose connection names no table is `400 bad_request`. Reads ignore the header; uploads carrying it are `400 bad_request`. Cross-origin, allow the header in `Access-Control-Allow-Headers` wherever `X-JA-Version` is allowed. See contract B.2.4.
 - Query time limits (contract B.3.1): a query may declare `timeout` (whole
-  seconds) and the top-level `queryTimeout` sets one default for all v3
+  seconds) and the top-level `queryTimeout` sets one default for all
   queries; a query's own value wins and unset means no limit. The limit is
   applied per statement as `Statement.setQueryTimeout` (a paged read's COUNT and page
   query each get it; bookkeeping statements never carry it). A statement the
@@ -231,25 +230,24 @@ POST /upload.php            (multipart/form-data, X-JA-Version: 3)
   vendor error `3024`; SQL Server error 105 is a syntax error and never
   matches. Anything else stays `500`. The configuration check requires
   positive integers.
-- Every v3 response carries `X-Request-Id` (contract B.8): a request header
+- Every response carries `X-Request-Id` (contract B.8): a request header
   of 1 to 64 characters from `A-Z a-z 0-9 . _ -` is echoed, anything else
   generates a random id. The same id appears in every log line and in the
-  auth hook context (`requestId`); bodies gain no field and v2 is untouched.
+  auth hook context (`requestId`); bodies gain no field.
   Cross-origin, expose it through `Access-Control-Expose-Headers:
   X-Request-Id` and allow the request header through
   `Access-Control-Allow-Headers`.
-- Upload tracking (contract B.9) is opt-in: set `uploads.tracking` (`connection`, `table`, optional `ttl_hours`; a properties config uses `uploads.tracking.connection` / `.table` / `.ttl_hours`) — the site creates the table (path primary key, `claimed` as an integer 0/1 flag, created-at; see contract B.9.1 for the CREATE TABLE examples) and the adapter never creates it. A tracked v3 upload inserts its row before answering `201` (a failed insert deletes the file and answers `500`) and the body gains `path` (`<folder>/<file>`); a write or batch body `"uploads": ["<path>", ...]` (1 to 50) claims those rows inside its transaction — an unknown or already-claimed path rolls everything back with `409 upload_unclaimed`, and `uploads` without tracking for the write's connection is `400 bad_request`. Each v3 upload also sweeps unclaimed files older than the TTL (24 hours by default; at most once per hour via a static, at most 100 per sweep) without ever failing the upload. Without `uploads.tracking` nothing changes.
+- Upload tracking (contract B.9) is opt-in: set `uploads.tracking` (`connection`, `table`, optional `ttl_hours`; a properties config uses `uploads.tracking.connection` / `.table` / `.ttl_hours`) — the site creates the table (path primary key, `claimed` as an integer 0/1 flag, created-at; see contract B.9.1 for the CREATE TABLE examples) and the adapter never creates it. A tracked upload inserts its row before answering `201` (a failed insert deletes the file and answers `500`) and the body gains `path` (`<folder>/<file>`); a write or batch body `"uploads": ["<path>", ...]` (1 to 50) claims those rows inside its transaction — an unknown or already-claimed path rolls everything back with `409 upload_unclaimed`, and `uploads` without tracking for the write's connection is `400 bad_request`. Each upload also sweeps unclaimed files older than the TTL (24 hours by default; at most once per hour via a static, at most 100 per sweep) without ever failing the upload. Without `uploads.tracking` nothing changes.
 
 Errors are RFC 9457 problem details with `Content-Type: application/problem+json; charset=utf-8` and a stable `code` (`bad_request`, `unauthenticated`, `forbidden`, `unknown_query`, `wrong_method`, `batch_failed`, `too_large`, `unsupported_type`, `server_error`). The `detail` field is present only when `debug` is on. Every response carries `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`.
 
 ## Contract notes
 
-- Reads (`getDBFunc`, allowed `getDBCust`) run over GET only; writes (`setDBFunc`) run over POST/PUT/DELETE only.
-- `ja_paging=false` (or missing/`0`/empty) means no paging. `ja_paging=true` or `ja_paging=1` means page 1 with the default size. An object like `ja_paging[page]=2&ja_paging[size]=20` requests a specific page.
+- Reads run over GET (or as a POST body read); writes run over POST.
 - Dynamic filters are applied only for queries that declare an allowlisted `filters` list and contain the `{filters}` marker exactly once.
 - Uploads validate folder, extension, server-detected MIME (magic bytes), max size, and image dimensions. Client-supplied type/size/folder path/MIME are not trusted.
-- Errors return HTTP 200 with `{ "code": 0, "message": "..." }` for handled v2 refusals (5xx only for unhandled failures); v3 errors are RFC 9457 problem details with the real HTTP status. Every response includes JSON/no-store/nosniff headers.
+- Errors are RFC 9457 problem details with the real HTTP status. Every response includes JSON/no-store/nosniff headers.
 
 ## Tests
 
-JUnit 5 tests use an in-memory H2 database and servlet request/response test doubles. The suite covers the PHP-parity v2 cases (allowlist, unknown name, filter column/sign refusal, injection-shaped values, custom type off, writes refused without auth, paging rules/caps, upload refusals) and v3 (reads, paging rules and clamping, every filter operator plus a refused column, writes with `insertId`, 404/405/415, version header rules, the three auth results and the no-hook rules, v3 uploads). Two conformance suites validate real responses (success and errors) against `docs/openapi.yaml` and `docs/openapi-v3.yaml`.
+JUnit 5 tests use an in-memory H2 database and servlet request/response test doubles. The suite covers reads, paging rules and clamping, every filter operator plus a refused column, writes with `insertId`, 404/405/415, version header rules, the three auth results, the no-hook rules and uploads. A conformance suite validates real responses (success and errors) against `docs/openapi-v3.yaml`, and the shared cases under `conformance/` run in `ConformanceTest`.

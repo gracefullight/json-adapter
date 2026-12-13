@@ -9,7 +9,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Upload tracking shared by {@link V3Engine} (claims) and {@link UploadHandler}
+ * Upload tracking shared by {@link QueryEngine} (claims) and {@link UploadHandler}
  * (recording and the sweep), contract B.9: the single reading of the tracking
  * configuration, so the request paths and the configuration check cannot
  * drift.
@@ -33,8 +33,8 @@ final class UploadTracking {
      */
     static String table(AdapterConfig config) {
         String table = config.uploadTrackingTable;
-        if (!V3ConfigCheck.idempotencyTableValid(table)) {
-            throw JaException.v3(500, "server_error", "Server error",
+        if (!ConfigCheck.idempotencyTableValid(table)) {
+            throw JaException.problem(500, "server_error", "Server error",
                     "configured uploads tracking table name is not a valid identifier");
         }
         return table;
@@ -52,14 +52,14 @@ final class UploadTracking {
      */
     static String tableFor(AdapterConfig config, String connection) {
         if (!configured(config) || !config.uploadTrackingConnection.equals(connection)) {
-            throw JaException.v3(400, "bad_request", "Bad request",
+            throw JaException.problem(400, "bad_request", "Bad request",
                     "uploads sent but upload tracking is not configured for this connection");
         }
         return table(config);
     }
 
     /**
-     * The {@code uploads} field of a v3 write/batch body (contract B.9.2): 1
+     * The {@code uploads} field of a write/batch body (contract B.9.2): 1
      * to 50 non-empty string paths, duplicates collapsed (claiming the same
      * path twice in one request is one claim). An explicit null is treated
      * as absent; any other shape is 400 bad_request before anything runs.
@@ -70,12 +70,12 @@ final class UploadTracking {
             return null;
         }
         if (!node.isArray() || node.isEmpty() || node.size() > 50) {
-            throw JaException.v3(400, "bad_request", "Bad request", "uploads must hold 1 to 50 paths");
+            throw JaException.problem(400, "bad_request", "Bad request", "uploads must hold 1 to 50 paths");
         }
         List<String> paths = new ArrayList<>();
         for (JsonNode item : node) {
             if (!item.isTextual() || item.asText().isEmpty()) {
-                throw JaException.v3(400, "bad_request", "Bad request", "uploads entries must be non-empty strings");
+                throw JaException.problem(400, "bad_request", "Bad request", "uploads entries must be non-empty strings");
             }
             String path = item.asText();
             if (!paths.contains(path)) {
@@ -110,7 +110,7 @@ final class UploadTracking {
             affected = stmt.executeUpdate();
         }
         if (affected != paths.size()) {
-            throw JaException.v3(409, "upload_unclaimed", "Upload not claimable",
+            throw JaException.problem(409, "upload_unclaimed", "Upload not claimable",
                     "an uploads path is unknown or already claimed");
         }
     }

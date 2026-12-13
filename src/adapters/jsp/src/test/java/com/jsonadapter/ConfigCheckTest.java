@@ -20,12 +20,12 @@ import java.util.logging.LogRecord;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * The v3 configuration check (docs/backend-contract.md Part B, "configuration
+ * The configuration check (docs/backend-contract.md Part B, "configuration
  * check"): one failing case per rule, the complete list from a broken
  * config, none from a valid one, and a broken query not stopping a valid one
  * from being served.
  */
-public class V3ConfigCheckTest {
+public class ConfigCheckTest {
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private AdapterConfig config;
@@ -58,14 +58,14 @@ public class V3ConfigCheckTest {
         host.user = "sa";
         host.password = "";
         host.idempotencyTable = "ja_idempotency_keys";
-        host.queries.put("getUser", v3Query("read", "SELECT id, name FROM users WHERE id = :id", List.of("id"), List.of()));
-        host.queries.put("listUsers", v3Query("read", "SELECT id, name FROM users WHERE {filters} ORDER BY id", List.of(), List.of("id", "name", "age")));
-        host.queries.put("insertUser", v3Query("write", "INSERT INTO users (name, age) VALUES (:name, :age)", List.of("name", "age"), List.of()));
+        host.queries.put("getUser", queryDef("read", "SELECT id, name FROM users WHERE id = :id", List.of("id"), List.of()));
+        host.queries.put("listUsers", queryDef("read", "SELECT id, name FROM users WHERE {filters} ORDER BY id", List.of(), List.of("id", "name", "age")));
+        host.queries.put("insertUser", queryDef("write", "INSERT INTO users (name, age) VALUES (:name, :age)", List.of("name", "age"), List.of()));
         cfg.hosts.put("main", host);
         return cfg;
     }
 
-    private AdapterConfig.QueryConfig v3Query(String kind, String sql, List<String> params, List<String> filters) {
+    private AdapterConfig.QueryConfig queryDef(String kind, String sql, List<String> params, List<String> filters) {
         AdapterConfig.QueryConfig q = new AdapterConfig.QueryConfig();
         q.kind = kind;
         q.connection = "main";
@@ -82,69 +82,69 @@ public class V3ConfigCheckTest {
     @Test
     void timeoutMustBePositiveWholeSeconds() {
         query("getUser").timeout = 0;
-        assertTrue(V3ConfigCheck.check(config).contains("getUser: timeout must be a positive integer in whole seconds."),
-                String.valueOf(V3ConfigCheck.check(config)));
+        assertTrue(ConfigCheck.check(config).contains("getUser: timeout must be a positive integer in whole seconds."),
+                String.valueOf(ConfigCheck.check(config)));
         query("getUser").timeout = -5;
-        assertTrue(V3ConfigCheck.check(config).contains("getUser: timeout must be a positive integer in whole seconds."));
+        assertTrue(ConfigCheck.check(config).contains("getUser: timeout must be a positive integer in whole seconds."));
         query("getUser").timeout = 10;
-        assertFalse(V3ConfigCheck.check(config).stream().anyMatch(p -> p.contains("timeout")),
-                String.valueOf(V3ConfigCheck.check(config)));
+        assertFalse(ConfigCheck.check(config).stream().anyMatch(p -> p.contains("timeout")),
+                String.valueOf(ConfigCheck.check(config)));
     }
 
     @Test
     void defaultTimeoutMustBePositive() {
         config.queryTimeout = 0;
-        assertTrue(V3ConfigCheck.check(config).contains(
+        assertTrue(ConfigCheck.check(config).contains(
                 "the configured default query timeout (queryTimeout) must be a positive integer in whole seconds."),
-                String.valueOf(V3ConfigCheck.check(config)));
+                String.valueOf(ConfigCheck.check(config)));
     }
 
     @Test
     void validConfigReturnsNoProblems() {
-        assertEquals(List.of(), V3ConfigCheck.check(config));
+        assertEquals(List.of(), ConfigCheck.check(config));
     }
 
     @Test
     void kindMustBeReadOrWrite() {
         query("getUser").kind = "delete";
-        assertTrue(V3ConfigCheck.check(config).contains("getUser: kind must be read or write."),
-                String.valueOf(V3ConfigCheck.check(config)));
+        assertTrue(ConfigCheck.check(config).contains("getUser: kind must be read or write."),
+                String.valueOf(ConfigCheck.check(config)));
     }
 
     @Test
     void sqlMustBePresent() {
         query("getUser").sql = "";
-        assertTrue(V3ConfigCheck.check(config).contains("getUser: sql is missing or empty."));
+        assertTrue(ConfigCheck.check(config).contains("getUser: sql is missing or empty."));
     }
 
     @Test
     void connectionMustExist() {
         query("getUser").connection = "missing";
-        assertTrue(V3ConfigCheck.check(config).contains("getUser: the connection it names does not exist."));
+        assertTrue(ConfigCheck.check(config).contains("getUser: the connection it names does not exist."));
     }
 
     @Test
     void undeclaredPlaceholderIsReported() {
         query("getUser").sql = "SELECT id FROM users WHERE id = :id AND age = :age";
-        assertTrue(V3ConfigCheck.check(config).contains("getUser: placeholder :age is not declared."));
+        assertTrue(ConfigCheck.check(config).contains("getUser: placeholder :age is not declared."));
     }
 
     @Test
     void declaredParameterUnusedIsReported() {
         query("getUser").params.add("age");
-        assertTrue(V3ConfigCheck.check(config).contains("getUser: declared parameter age is not used in the sql."));
+        assertTrue(ConfigCheck.check(config).contains("getUser: declared parameter age is not used in the sql."));
     }
 
     @Test
     void serverAndClientOverlapIsReported() {
         query("getUser").serverParams.add("id");
-        assertTrue(V3ConfigCheck.check(config).contains("getUser: server parameter id is also declared as a client parameter."));
+        assertTrue(ConfigCheck.check(config).contains("getUser: server parameter id is also declared as a client parameter."));
     }
 
     @Test
     void arrayParameterOutsideParamsIsReported() {
         query("getUser").arrayParams.add("age");
-        assertTrue(V3ConfigCheck.check(config).contains("getUser: array parameter age is not a declared client parameter."));
+        assertTrue(ConfigCheck.check(config).contains("getUser: array parameter age is not a declared client parameter."));
     }
 
     @Test
@@ -154,40 +154,40 @@ public class V3ConfigCheckTest {
         AdapterConfig.QueryConfig q = query("getUser");
         q.arrayParams.add("id");
         q.serverParams.add("id");
-        assertTrue(V3ConfigCheck.check(config).contains("getUser: array parameter id is also declared as a server parameter."),
-                String.valueOf(V3ConfigCheck.check(config)));
-        assertTrue(V3ConfigCheck.check(config).contains("getUser: server parameter id is also declared as a client parameter."),
-                String.valueOf(V3ConfigCheck.check(config)));
+        assertTrue(ConfigCheck.check(config).contains("getUser: array parameter id is also declared as a server parameter."),
+                String.valueOf(ConfigCheck.check(config)));
+        assertTrue(ConfigCheck.check(config).contains("getUser: server parameter id is also declared as a client parameter."),
+                String.valueOf(ConfigCheck.check(config)));
     }
 
     @Test
     void writeWithMarkerIsReported() {
         query("insertUser").sql = "INSERT INTO users (name, age) VALUES (:name, :age) WHERE {filters}";
-        assertTrue(V3ConfigCheck.check(config).contains("insertUser: a write query must not contain a {filters} marker."));
+        assertTrue(ConfigCheck.check(config).contains("insertUser: a write query must not contain a {filters} marker."));
     }
 
     @Test
     void readListingColumnsNeedsExactlyOneMarker() {
         query("listUsers").sql = "SELECT id, name FROM users ORDER BY id";
-        assertTrue(V3ConfigCheck.check(config).contains("listUsers: a read that lists filter columns must contain exactly one {filters} marker."));
+        assertTrue(ConfigCheck.check(config).contains("listUsers: a read that lists filter columns must contain exactly one {filters} marker."));
     }
 
     @Test
     void readWithTwoMarkersIsReported() {
         query("listUsers").sql = "SELECT id, name FROM users WHERE {filters} AND {filters}";
-        assertTrue(V3ConfigCheck.check(config).contains("listUsers: a read that lists filter columns must contain exactly one {filters} marker."));
+        assertTrue(ConfigCheck.check(config).contains("listUsers: a read that lists filter columns must contain exactly one {filters} marker."));
     }
 
     @Test
     void readWithMarkerNeedsColumns() {
         query("listUsers").filters.clear();
-        assertTrue(V3ConfigCheck.check(config).contains("listUsers: a read with a {filters} marker must list at least one filter column."));
+        assertTrue(ConfigCheck.check(config).contains("listUsers: a read with a {filters} marker must list at least one filter column."));
     }
 
     @Test
     void invalidFilterColumnIsReported() {
         query("listUsers").filters.add("name; DROP TABLE users");
-        assertTrue(V3ConfigCheck.check(config).contains("listUsers: filter column name; DROP TABLE users is not a valid identifier."));
+        assertTrue(ConfigCheck.check(config).contains("listUsers: filter column name; DROP TABLE users is not a valid identifier."));
     }
 
     private static AdapterConfig.KeysetColumn keysetColumn(String column, String order) {
@@ -202,7 +202,7 @@ public class V3ConfigCheckTest {
         AdapterConfig.QueryConfig q = query("insertUser");
         q.hasKeyset = true;
         q.keyset.add(keysetColumn("id", "asc"));
-        assertTrue(V3ConfigCheck.check(config).contains("insertUser: a write query must not declare a keyset."));
+        assertTrue(ConfigCheck.check(config).contains("insertUser: a write query must not declare a keyset."));
     }
 
     @Test
@@ -213,7 +213,7 @@ public class V3ConfigCheckTest {
         q.keyset.add(keysetColumn("name", "asc"));
         q.keyset.add(keysetColumn("age", "asc"));
         q.keyset.add(keysetColumn("id", "asc"));
-        assertTrue(V3ConfigCheck.check(config).contains("listUsers: the keyset must declare 1 to 3 columns."));
+        assertTrue(ConfigCheck.check(config).contains("listUsers: the keyset must declare 1 to 3 columns."));
     }
 
     @Test
@@ -221,7 +221,7 @@ public class V3ConfigCheckTest {
         AdapterConfig.QueryConfig q = query("listUsers");
         q.hasKeyset = true;
         q.keyset.add(keysetColumn("id; DROP TABLE users", "asc"));
-        assertTrue(V3ConfigCheck.check(config).contains("listUsers: a keyset column is not a valid identifier."));
+        assertTrue(ConfigCheck.check(config).contains("listUsers: a keyset column is not a valid identifier."));
     }
 
     @Test
@@ -230,7 +230,7 @@ public class V3ConfigCheckTest {
         q.hasKeyset = true;
         q.keyset.add(keysetColumn("age", "asc"));
         q.keyset.add(keysetColumn("age", "desc"));
-        assertTrue(V3ConfigCheck.check(config).contains("listUsers: keyset column age is repeated."));
+        assertTrue(ConfigCheck.check(config).contains("listUsers: keyset column age is repeated."));
     }
 
     @Test
@@ -238,7 +238,7 @@ public class V3ConfigCheckTest {
         AdapterConfig.QueryConfig q = query("listUsers");
         q.hasKeyset = true;
         q.keyset.add(keysetColumn("age", "up"));
-        assertTrue(V3ConfigCheck.check(config).contains("listUsers: keyset column age must declare order asc or desc."));
+        assertTrue(ConfigCheck.check(config).contains("listUsers: keyset column age must declare order asc or desc."));
     }
 
     @Test
@@ -247,7 +247,7 @@ public class V3ConfigCheckTest {
         q.sql = "SELECT id FROM users WHERE id = :ja_f0";
         q.params.clear();
         q.params.add("ja_f0");
-        assertTrue(V3ConfigCheck.check(config).contains("getUser: parameter ja_f0 collides with a name the engine generates."));
+        assertTrue(ConfigCheck.check(config).contains("getUser: parameter ja_f0 collides with a name the engine generates."));
     }
 
     @Test
@@ -256,7 +256,7 @@ public class V3ConfigCheckTest {
         q.sql = "SELECT id FROM users WHERE id = :ja_limit";
         q.params.clear();
         q.params.add("ja_limit");
-        assertTrue(V3ConfigCheck.check(config).contains("getUser: parameter ja_limit collides with a name the engine generates."));
+        assertTrue(ConfigCheck.check(config).contains("getUser: parameter ja_limit collides with a name the engine generates."));
     }
 
     @Test
@@ -265,7 +265,7 @@ public class V3ConfigCheckTest {
         q.sql = "SELECT id FROM users WHERE id = :ja_offset";
         q.params.clear();
         q.params.add("ja_offset");
-        assertTrue(V3ConfigCheck.check(config).contains("getUser: parameter ja_offset collides with a name the engine generates."));
+        assertTrue(ConfigCheck.check(config).contains("getUser: parameter ja_offset collides with a name the engine generates."));
     }
 
     @Test
@@ -274,7 +274,7 @@ public class V3ConfigCheckTest {
         q.sql = "SELECT id FROM users WHERE id = :ja_a1_0";
         q.params.clear();
         q.params.add("ja_a1_0");
-        assertTrue(V3ConfigCheck.check(config).contains("getUser: parameter ja_a1_0 collides with a name the engine generates."));
+        assertTrue(ConfigCheck.check(config).contains("getUser: parameter ja_a1_0 collides with a name the engine generates."));
     }
 
     @Test
@@ -283,27 +283,52 @@ public class V3ConfigCheckTest {
         q.sql = "SELECT id FROM users WHERE id = :ja_k0_1";
         q.params.clear();
         q.params.add("ja_k0_1");
-        assertTrue(V3ConfigCheck.check(config).contains("getUser: parameter ja_k0_1 collides with a name the engine generates."));
+        assertTrue(ConfigCheck.check(config).contains("getUser: parameter ja_k0_1 collides with a name the engine generates."));
     }
 
     @Test
     void invalidIdempotencyTableIsReported() {
         config.hosts.get("main").idempotencyTable = "keys; DROP TABLE users";
-        assertTrue(V3ConfigCheck.check(config).contains("connection main: the configured idempotency table name is not a valid identifier."));
+        assertTrue(ConfigCheck.check(config).contains("connection main: the configured idempotency table name is not a valid identifier."));
     }
 
     @Test
     void doubleColonCastIsNotAPlaceholder() {
         query("getUser").sql = "SELECT id, (age::text) AS age_text FROM users WHERE id = :id";
-        assertEquals(List.of(), V3ConfigCheck.check(config));
+        assertEquals(List.of(), ConfigCheck.check(config));
     }
 
     @Test
-    void v2QueriesAreNotChecked() {
-        AdapterConfig.QueryConfig v2 = new AdapterConfig.QueryConfig();
-        v2.sql = "SELECT id FROM users WHERE id = ?";
-        config.hosts.get("main").queries.put("v2User", v2);
-        assertEquals(List.of(), V3ConfigCheck.check(config));
+    void leftoverV3BlockIsReported() throws Exception {
+        Path path = Files.createTempFile("ja_legacy_", ".json");
+        Files.writeString(path, "{\"debug\": false, \"v3\": {\"queries\": {}}, \"hosts\": {\"main\": {\"dsn\": \"jdbc:h2:mem:x\", \"queries\": {}}}}");
+        try {
+            AdapterConfig loaded = AdapterConfig.load(path.toString());
+            assertTrue(loaded.legacyV3Block);
+            assertTrue(ConfigCheck.check(loaded).contains(
+                    "the v3 block is no longer read: move its contents to the top level."),
+                    String.valueOf(ConfigCheck.check(loaded)));
+        } finally {
+            Files.deleteIfExists(path);
+        }
+    }
+
+    @Test
+    void legacySettingsAreReported() throws Exception {
+        Path path = Files.createTempFile("ja_legacy2_", ".json");
+        Files.writeString(path, "{\"hosts\": {\"main\": {\"dsn\": \"jdbc:h2:mem:x\","
+                + " \"queries\": {\"oldUser\": {\"sql\": \"SELECT id FROM users WHERE id = ?\", \"write\": true}}}}}");
+        try {
+            AdapterConfig loaded = AdapterConfig.load(path.toString());
+            List<String> problems = ConfigCheck.check(loaded);
+            assertTrue(problems.contains("2.x settings are no longer supported: queries.oldUser.write."), String.valueOf(problems));
+            assertTrue(problems.contains("2.x settings are no longer supported: queries.oldUser."), String.valueOf(problems));
+        } finally {
+            Files.deleteIfExists(path);
+        }
+        // A query-missing-kind built in code is reported the same way.
+        config.legacySettings.add("queries.something");
+        assertTrue(ConfigCheck.check(config).contains("2.x settings are no longer supported: queries.something."));
     }
 
     @Test
@@ -313,7 +338,7 @@ public class V3ConfigCheckTest {
         query("insertUser").sql = "INSERT INTO users (name, age) VALUES (:name, :age) WHERE {filters}";
         config.hosts.get("main").idempotencyTable = "bad table";
 
-        List<String> problems = V3ConfigCheck.check(config);
+        List<String> problems = ConfigCheck.check(config);
         assertTrue(problems.contains("getUser: the connection it names does not exist."), String.valueOf(problems));
         assertTrue(problems.contains("getUser: placeholder :age is not declared."), String.valueOf(problems));
         assertTrue(problems.contains("insertUser: a write query must not contain a {filters} marker."), String.valueOf(problems));
@@ -324,7 +349,7 @@ public class V3ConfigCheckTest {
     @Test
     void brokenQueryDoesNotStopAValidOneFromBeingServed() throws Exception {
         config.hosts.get("main").queries.put("broken",
-                v3Query("read", "SELECT id FROM users WHERE id = :id AND age = :undeclared", List.of("id"), List.of()));
+                queryDef("read", "SELECT id FROM users WHERE id = :id AND age = :undeclared", List.of("id"), List.of()));
 
         // The valid neighbour still serves...
         JsonNode ok = invoke("GET", "name=getUser&params=" + enc("{\"id\":1}"), null);
@@ -335,7 +360,7 @@ public class V3ConfigCheckTest {
         assertEquals(500, broken.get("status").asInt());
         assertEquals("server_error", broken.get("code").asText());
 
-        assertTrue(V3ConfigCheck.check(config).contains("broken: placeholder :undeclared is not declared."));
+        assertTrue(ConfigCheck.check(config).contains("broken: placeholder :undeclared is not declared."));
     }
 
     private Path writeManifest(String json) throws Exception {
@@ -371,7 +396,7 @@ public class V3ConfigCheckTest {
         try {
             config.queryManifest = path.toString();
             config.loadManifest(MAPPER);
-            List<String> problems = V3ConfigCheck.check(config);
+            List<String> problems = ConfigCheck.check(config);
             assertTrue(problems.contains("manifestBroken: placeholder :undeclared is not declared."), String.valueOf(problems));
             assertTrue(problems.stream().noneMatch(p -> p.startsWith("manifestUser:")), String.valueOf(problems));
 
@@ -401,9 +426,9 @@ public class V3ConfigCheckTest {
             config.queryManifest = path.toString();
             config.loadManifest(MAPPER);
             assertTrue(config.manifestDuplicates.contains("getUser"));
-            assertTrue(V3ConfigCheck.check(config).contains(
+            assertTrue(ConfigCheck.check(config).contains(
                     "getUser: the query is declared both inline and in the query manifest."),
-                    String.valueOf(V3ConfigCheck.check(config)));
+                    String.valueOf(ConfigCheck.check(config)));
 
             JsonNode duplicate = invoke("GET", "name=getUser&params=" + enc("{\"id\":1}"), null);
             assertEquals(500, duplicate.get("status").asInt());
@@ -418,8 +443,8 @@ public class V3ConfigCheckTest {
         config.queryManifest = Files.createTempDirectory("ja_no_manifest_").resolve("missing.json").toString();
         config.loadManifest(MAPPER);
         assertTrue(config.manifestBroken);
-        assertTrue(V3ConfigCheck.check(config).stream()
-                .anyMatch(p -> p.contains("could not be read or parsed")), String.valueOf(V3ConfigCheck.check(config)));
+        assertTrue(ConfigCheck.check(config).stream()
+                .anyMatch(p -> p.contains("could not be read or parsed")), String.valueOf(ConfigCheck.check(config)));
 
         JsonNode ok = invoke("GET", "name=getUser&params=" + enc("{\"id\":1}"), null);
         assertEquals("alice", field(ok.get("data").get(0), "name").asText());
@@ -432,8 +457,8 @@ public class V3ConfigCheckTest {
             config.queryManifest = path.toString();
             config.loadManifest(MAPPER);
             assertTrue(config.manifestBroken);
-            assertTrue(V3ConfigCheck.check(config).stream()
-                    .anyMatch(p -> p.contains("could not be read or parsed")), String.valueOf(V3ConfigCheck.check(config)));
+            assertTrue(ConfigCheck.check(config).stream()
+                    .anyMatch(p -> p.contains("could not be read or parsed")), String.valueOf(ConfigCheck.check(config)));
 
             JsonNode ok = invoke("GET", "name=getUser&params=" + enc("{\"id\":1}"), null);
             assertEquals("alice", field(ok.get("data").get(0), "name").asText());
@@ -450,7 +475,7 @@ public class V3ConfigCheckTest {
         // (getServletContext) would NPE; drive the same startup sequence
         // init() runs after loading: build the engines and log the check.
         config.hosts.get("main").queries.put("broken",
-                v3Query("read", "SELECT id FROM users WHERE id = :id AND age = :undeclared", List.of("id"), List.of()));
+                queryDef("read", "SELECT id FROM users WHERE id = :id AND age = :undeclared", List.of("id"), List.of()));
         java.util.logging.Logger logger = java.util.logging.Logger.getLogger(HttpSupport.class.getName());
         RecordingHandler handler = new RecordingHandler();
         logger.addHandler(handler);
@@ -460,7 +485,7 @@ public class V3ConfigCheckTest {
             // configuration problem without failing init.
             JsonAdapterServlet initialized = new JsonAdapterServlet();
             initialized.initForTestAuthorizer(config, (ctx, req) -> AuthResult.ALLOW);
-            for (String problem : V3ConfigCheck.check(config)) {
+            for (String problem : ConfigCheck.check(config)) {
                 HttpSupport.logConfigProblem(config, problem);
             }
             assertTrue(handler.messages.stream().anyMatch(m -> m.contains("broken: placeholder :undeclared is not declared.")),

@@ -15,7 +15,6 @@ public class JsonAdapterServlet extends HttpServlet {
 
     private transient AdapterConfig config;
     private transient QueryEngine engine;
-    private transient V3Engine v3Engine;
 
     @Override
     public void init() throws ServletException {
@@ -30,19 +29,18 @@ public class JsonAdapterServlet extends HttpServlet {
             config = AdapterConfig.load(location);
             JsonAdapterAuthorizer auth = loadAuth(config);
             engine = new QueryEngine(config, auth);
-            v3Engine = new V3Engine(config, auth);
-            // The v3 configuration check (docs/backend-contract.md, Part B):
-            // every v3 query definition is validated at servlet init and each
+            // The configuration check (docs/backend-contract.md, Part B):
+            // every query definition is validated at servlet init and each
             // problem is logged, so a broken config is visible before the
             // first request. Init never fails because of the check: a valid
             // query keeps serving, and a broken one still answers its
             // existing 500.
             try {
-                for (String problem : V3ConfigCheck.check(config)) {
+                for (String problem : ConfigCheck.check(config)) {
                     HttpSupport.logConfigProblem(config, problem);
                 }
             } catch (RuntimeException checkFailure) {
-                HttpSupport.log(config, "v3 configuration check failed", String.valueOf(checkFailure.getMessage()));
+                HttpSupport.log(config, "configuration check failed", String.valueOf(checkFailure.getMessage()));
             }
         } catch (Exception e) {
             throw new ServletException("Failed to initialize JsonAdapterServlet", e);
@@ -109,21 +107,13 @@ public class JsonAdapterServlet extends HttpServlet {
     }
 
     /**
-     * Returns true when the request selects protocol v3. A missing header means
-     * v3; {@code X-JA-Version: 2} selects the legacy v2 path.
-     */
-    static boolean isV3(HttpServletRequest req) {
-        String version = req.getHeader(VERSION_HEADER);
-        return version == null || "3".equals(version);
-    }
-
-    /**
-     * Returns true when the request carries an X-JA-Version value that is
-     * neither {@code 3} nor {@code 2}; {@link #service} refuses it with 400.
+     * Returns true when the request carries an X-JA-Version value other than
+     * {@code 3} (a missing header is accepted); {@link #service} refuses it
+     * with 400.
      */
     static boolean hasUnsupportedVersion(HttpServletRequest req) {
         String version = req.getHeader(VERSION_HEADER);
-        return version != null && !"3".equals(version) && !"2".equals(version);
+        return version != null && !"3".equals(version);
     }
 
     @Override
@@ -136,28 +126,13 @@ public class JsonAdapterServlet extends HttpServlet {
                     debugDetail("unsupported " + VERSION_HEADER + " value: " + version), null, requestId);
             return;
         }
-        if (isV3(req)) {
-            serviceV3(req, resp);
-            return;
-        }
-        try {
-            Map<String, Object> payload = HttpSupport.parseQueryPayload(req);
-            Map<String, Object> body = engine.handle(req.getMethod(), payload, req);
-            HttpSupport.writeJson(resp, 200, body);
-        } catch (JaException e) {
-            HttpSupport.log(config, "query refused: " + e.getClientMessage(), e.getLogDetail());
-            HttpSupport.writeJson(resp, e.getStatus(), HttpSupport.errorBody(config, e.getClientMessage(), e.getLogDetail()));
-        } catch (Exception e) {
-            String detail = e.getClass().getName() + ": " + e.getMessage();
-            HttpSupport.log(config, "query failed", detail);
-            HttpSupport.writeJson(resp, 500, HttpSupport.errorBody(config, "server error", detail));
-        }
+        serve(req, resp);
     }
 
-    private void serviceV3(HttpServletRequest req, HttpServletResponse resp) throws IOException {
+    private void serve(HttpServletRequest req, HttpServletResponse resp) throws IOException {
         String requestId = JaRequestId.resolveFor(req);
         try {
-            V3Engine.Result result = v3Engine.handleResult(req);
+            QueryEngine.Result result = engine.handleResult(req);
             String id = result.requestId() != null ? result.requestId() : requestId;
             if (result.replayed()) {
                 // Idempotency replay (contract B.2.4): the stored body is
@@ -166,26 +141,26 @@ public class JsonAdapterServlet extends HttpServlet {
             }
             HttpSupport.writeJson(resp, 200, result.body(), id);
         } catch (JaException e) {
-            writeV3Error(req, resp, e, requestId);
+            writeError(req, resp, e, requestId);
         } catch (Exception e) {
             String detail = e.getClass().getName() + ": " + e.getMessage();
-            HttpSupport.log(config, "v3 query failed", detail, requestId);
+            HttpSupport.log(config, "query failed", detail, requestId);
             HttpSupport.writeProblem(resp, 500, "server_error", "Server error", debugDetail(detail), null, requestId);
         }
     }
 
-    private void writeV3Error(HttpServletRequest req, HttpServletResponse resp, JaException e) throws IOException {
-        writeV3Error(req, resp, e, JaRequestId.resolveFor(req));
+    private void writeError(HttpServletRequest req, HttpServletResponse resp, JaException e) throws IOException {
+        writeError(req, resp, e, JaRequestId.resolveFor(req));
     }
 
-    private void writeV3Error(HttpServletRequest req, HttpServletResponse resp, JaException e, String requestId) throws IOException {
-        HttpSupport.log(config, "v3 query refused: " + e.getClientMessage(), e.getLogDetail(), requestId);
-        if (e.isV3()) {
+    private void writeError(HttpServletRequest req, HttpServletResponse resp, JaException e, String requestId) throws IOException {
+        HttpSupport.log(config, "query refused: " + e.getClientMessage(), e.getLogDetail(), requestId);
+        if (e.isProblem()) {
             HttpSupport.writeProblem(resp, e.getStatus(), e.getProblemCode(), e.getProblemTitle(), debugDetail(e.getLogDetail()), e.getStep(), requestId);
             return;
         }
-        // A v2-shaped refusal raised while handling a v3 request: map it onto
-        // the v3 status/code table.
+        // A refusal raised without a problem shape: map it onto the
+        // status/code table.
         int status = e.getStatus();
         String code;
         String title;
@@ -213,15 +188,12 @@ public class JsonAdapterServlet extends HttpServlet {
     // For tests
     void initForTest(AdapterConfig config, JsonAdapterAuth auth) {
         this.config = config;
-        JsonAdapterAuthorizer authorizer = asAuthorizer(auth);
-        this.engine = new QueryEngine(config, authorizer);
-        this.v3Engine = new V3Engine(config, authorizer);
+        this.engine = new QueryEngine(config, asAuthorizer(auth));
     }
 
     // For tests
     void initForTestAuthorizer(AdapterConfig config, JsonAdapterAuthorizer authorizer) {
         this.config = config;
         this.engine = new QueryEngine(config, authorizer);
-        this.v3Engine = new V3Engine(config, authorizer);
     }
 }

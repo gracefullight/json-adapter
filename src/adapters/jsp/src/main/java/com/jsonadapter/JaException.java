@@ -64,15 +64,15 @@ public class JaException extends RuntimeException {
         return step;
     }
 
-    public boolean isV3() {
+    public boolean isProblem() {
         return problemCode != null && !problemCode.isBlank();
     }
 
-    public static JaException v3(int status, String code, String title, String logDetail) {
+    public static JaException problem(int status, String code, String title, String logDetail) {
         return new JaException(title, logDetail, status, code, title);
     }
 
-    public static JaException v3(int status, String code, String title, String logDetail, Integer step) {
+    public static JaException problem(int status, String code, String title, String logDetail, Integer step) {
         return new JaException(title, logDetail, status, code, title, step);
     }
 }

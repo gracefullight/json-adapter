@@ -47,7 +47,7 @@ final class ConnectionSources {
             return poolFor(host.jndiDataSource.trim()).getConnection();
         }
         if (host.dsn == null || host.dsn.isBlank()) {
-            throw new JaException("server error", "host dsn is missing", 500);
+            throw JaException.problem(500, "server_error", "Server error", "host dsn is missing");
         }
         try {
             if (host.user == null) {
@@ -55,8 +55,8 @@ final class ConnectionSources {
             }
             return DriverManager.getConnection(host.dsn, host.user, host.password);
         } catch (SQLException e) {
-            throw new JaException("server error",
-                    "database connection failed: " + e.getMessage(), 500);
+            throw JaException.problem(500, "server_error", "Server error",
+                    "database connection failed: " + e.getMessage());
         }
     }
 
@@ -69,14 +69,14 @@ final class ConnectionSources {
         try {
             Object resource = new InitialContext().lookup(lookupName);
             if (!(resource instanceof DataSource dataSource)) {
-                throw new JaException("server error",
-                        "JNDI name " + name + " is not a DataSource", 500);
+                throw JaException.problem(500, "server_error", "Server error",
+                        "JNDI name " + name + " is not a DataSource");
             }
             DataSource raced = POOLS.putIfAbsent(name, dataSource);
             return raced != null ? raced : dataSource;
         } catch (NamingException e) {
-            throw new JaException("server error",
-                    "database pool lookup failed for " + name + ": " + e.getMessage(), 500);
+            throw JaException.problem(500, "server_error", "Server error",
+                    "database pool lookup failed for " + name + ": " + e.getMessage());
         }
     }
 }

@@ -24,7 +24,7 @@ public final class AdapterConfig {
     public String authHookClass;
     public int pagingDefaultSize = 20;
     public int pagingMaxSize = 100;
-    // Default per-statement time limit in whole seconds for every v3 query
+    // Default per-statement time limit in whole seconds for every query
     // (contract B.3.1), applied with Statement.setQueryTimeout. A query's
     // own timeout overrides it; null (unset) means no limit. An invalid
     // configured value is reported by the configuration check and treated
@@ -32,11 +32,11 @@ public final class AdapterConfig {
     public Integer queryTimeout;
     public int filtersMaxInValues = 100;
     // Shared query manifest (contract B.3.2): path to one neutral JSON file
-    // whose "queries" object holds the v3 definitions (kind/connection/sql/
+    // whose "queries" object holds the definitions (kind/connection/sql/
     // params/array_params/server_params/filters/keyset/timeout) every
     // adapter can load. Connections are named in the file, never
     // secret-bearing; this config keeps the DSNs and credentials. Null (the
-    // default) reads no manifest, exactly as before. Inline v3 queries keep
+    // default) reads no manifest, exactly as before. Inline queries keep
     // working alongside it; a name declared in both places is reported by
     // the configuration check and answers 500. A missing or unparsable
     // manifest is reported by the check and makes only the manifest queries
@@ -47,14 +47,18 @@ public final class AdapterConfig {
     public boolean manifestBroken;
     public final java.util.Set<String> manifestDuplicates = new java.util.LinkedHashSet<>();
     public final Map<String, HostConfig> hosts = new LinkedHashMap<>();
+    // A leftover top-level "v3" block and recognisable legacy settings are
+    // remembered here for the configuration check; neither is read.
+    public boolean legacyV3Block;
+    public final java.util.Set<String> legacySettings = new java.util.LinkedHashSet<>();
     public final Map<String, UploadFolder> uploadFolders = new LinkedHashMap<>();
     public final Map<String, UploadType> uploadTypes = new LinkedHashMap<>();
     public String uploadDefaultType = "document";
-    // Opt-in upload tracking for v3 (contract B.9): the site creates the
-    // table in the named connection's database. While set, a successful v3
+    // Opt-in upload tracking (contract B.9): the site creates the
+    // table in the named connection's database. While set, a successful
     // upload inserts its row before answering 201 (the response gains a
     // "path" field a later write/batch claims), a write carrying "uploads"
-    // claims those rows in its transaction, and each v3 upload
+    // claims those rows in its transaction, and each upload
     // opportunistically sweeps unclaimed files older than the TTL. Null
     // while unset: uploads behave exactly as before.
     public String uploadTrackingConnection;
@@ -66,7 +70,7 @@ public final class AdapterConfig {
         public String jndiDataSource;
         public String user;
         public String password;
-        // Idempotency table for v3 keyed writes on this connection (contract
+        // Idempotency table for keyed writes on this connection (contract
         // B.2.4): the site creates it in this database and names it here; the
         // adapter never creates or cleans it. Null while unset.
         public String idempotencyTable;
@@ -75,39 +79,37 @@ public final class AdapterConfig {
 
     public static final class QueryConfig {
         public String sql;
-        public boolean write;
-        public boolean custom;
         public final List<String> filters = new ArrayList<>();
-        // v3 fields (docs/backend-contract.md B.3)
+        // Query fields (docs/backend-contract.md B.3)
         public String kind;
         public String connection;
         public final List<String> params = new ArrayList<>();
-        // v3 array parameters (docs/backend-contract.md B.4): the subset of
+        // Array parameters (docs/backend-contract.md B.4): the subset of
         // params sent as a JSON array of scalars; each :name occurrence
         // expands into one bound placeholder per element.
         public final List<String> arrayParams = new ArrayList<>();
-        // v3 server parameters (docs/backend-contract.md B.4): values come
+        // Server parameters (docs/backend-contract.md B.4): values come
         // only from the auth hook, never from the client.
         public final List<String> serverParams = new ArrayList<>();
-        // v3 keyset (cursor) paging (docs/backend-contract.md B.6): 1 to 3
+        // keyset (cursor) paging (docs/backend-contract.md B.6): 1 to 3
         // ordered columns with a direction each. The columns must be NOT NULL
         // and together identify a row uniquely — end with a unique key.
         public final List<KeysetColumn> keyset = new ArrayList<>();
         public boolean hasKeyset;
-        // v3 per-statement time limit in whole seconds (contract B.3.1);
+        // per-statement time limit in whole seconds (contract B.3.1);
         // null falls back to the adapter-wide queryTimeout, both unset
         // means no limit.
         public Integer timeout;
 
-        public boolean isV3() {
+        public boolean hasKind() {
             return kind != null && !kind.isBlank();
         }
 
-        public boolean isV3Read() {
+        public boolean isRead() {
             return "read".equalsIgnoreCase(kind);
         }
 
-        public boolean isV3Write() {
+        public boolean isWrite() {
             return "write".equalsIgnoreCase(kind);
         }
     }
@@ -181,6 +183,12 @@ public final class AdapterConfig {
         cfg.filtersMaxInValues = Math.max(1, root.path("filters").path("maxInValues").asInt(100));
         cfg.queryTimeout = intOrNull(root.get("queryTimeout"));
         cfg.queryManifest = textOrNull(root.get("queryManifest"));
+        cfg.legacyV3Block = root.has("v3");
+        for (String key : java.util.List.of("ja_type", "ja_host")) {
+            if (root.has(key)) {
+                cfg.legacySettings.add(key);
+            }
+        }
 
         JsonNode hosts = root.path("hosts");
         if (hosts.isObject()) {
@@ -198,8 +206,12 @@ public final class AdapterConfig {
                         JsonNode q = queries.get(qName);
                         QueryConfig qc = new QueryConfig();
                         qc.sql = q.path("sql").asText("");
-                        qc.write = q.path("write").asBoolean(false);
-                        qc.custom = q.path("custom").asBoolean(false);
+                        if (q.has("write")) {
+                            cfg.legacySettings.add("queries." + qName + ".write");
+                        }
+                        if (q.has("custom")) {
+                            cfg.legacySettings.add("queries." + qName + ".custom");
+                        }
                         JsonNode filters = q.get("filters");
                         if (filters != null && filters.isArray()) {
                             for (JsonNode f : filters) {
@@ -226,6 +238,9 @@ public final class AdapterConfig {
                             }
                         }
                         qc.timeout = intOrNull(q.get("timeout"));
+                        if (!qc.hasKind()) {
+                            cfg.legacySettings.add("queries." + qName);
+                        }
                         host.queries.put(qName, qc);
                     });
                 }
@@ -270,7 +285,7 @@ public final class AdapterConfig {
 
     /**
      * Merges the shared query manifest (contract B.3.2) into this config's
-     * hosts: every manifest query becomes a v3 QueryConfig on the host its
+     * hosts: every manifest query becomes a QueryConfig on the host its
      * connection names (created empty when the connection has no host entry
      * yet, so the check reports the missing connection through its ordinary
      * rule). A name already declared inline keeps the inline definition and
@@ -303,7 +318,7 @@ public final class AdapterConfig {
         java.util.Set<String> inlineNames = new java.util.LinkedHashSet<>();
         for (HostConfig host : hosts.values()) {
             for (Map.Entry<String, QueryConfig> entry : host.queries.entrySet()) {
-                if (entry.getValue() != null && entry.getValue().isV3()) {
+                if (entry.getValue() != null && entry.getValue().hasKind()) {
                     inlineNames.add(entry.getKey());
                 }
             }
@@ -376,8 +391,12 @@ public final class AdapterConfig {
             }
             QueryConfig qc = new QueryConfig();
             qc.sql = props.getProperty("query." + name + ".sql", "");
-            qc.write = Boolean.parseBoolean(props.getProperty("query." + name + ".write", "false"));
-            qc.custom = Boolean.parseBoolean(props.getProperty("query." + name + ".custom", "false"));
+            if (props.getProperty("query." + name + ".write") != null) {
+                cfg.legacySettings.add("query." + name + ".write");
+            }
+            if (props.getProperty("query." + name + ".custom") != null) {
+                cfg.legacySettings.add("query." + name + ".custom");
+            }
             String filters = props.getProperty("query." + name + ".filters", "");
             for (String f : filters.split(",")) {
                 String col = f.trim();
@@ -407,6 +426,9 @@ public final class AdapterConfig {
                 }
             }
             qc.timeout = parseIntOrNull(props.getProperty("query." + name + ".timeout"));
+            if (!qc.hasKind()) {
+                cfg.legacySettings.add("query." + name);
+            }
             host.queries.put(name, qc);
         }
         cfg.hosts.put(hostName, host);

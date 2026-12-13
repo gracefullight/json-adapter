@@ -9,17 +9,17 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * The v3 configuration check (docs/backend-contract.md Part B, "configuration
- * check"): validates every v3 query definition ahead of requests and returns
+ * The configuration check (docs/backend-contract.md Part B, "configuration
+ * check"): validates every query definition ahead of requests and returns
  * the complete list of problems — one plain sentence per problem, prefixed
  * with the query name — instead of reporting the first failure at request
- * time. The request path is unchanged: {@link V3Engine} keeps refusing the
+ * time. The request path is unchanged: {@link QueryEngine} keeps refusing the
  * same broken query with the same 500; this routine only reports the same
  * problems earlier (logged in servlet init, never fatal).
  *
  * The helpers here are the single reading of the placeholder tokens, the
  * column identifier pattern and the idempotency table identifier pattern;
- * V3Engine calls them too, so the two cannot drift.
+ * QueryEngine calls them too, so the two cannot drift.
  *
  * JSP numbers its bindings positionally (?), so the engine-generated
  * ja_f/ja_limit/ja_offset/ja_a names never overwrite a binding here the way
@@ -27,7 +27,7 @@ import java.util.regex.Pattern;
  * reported, because the contract applies it in every adapter (and a name
  * like ja_limit is reserved for the paging bindings in the shared rules).
  */
-public final class V3ConfigCheck {
+public final class ConfigCheck {
     /** The filter column identifier the engine enforces (contract B.5). */
     static final Pattern COLUMN_PATTERN = Pattern.compile("^[A-Za-z_][A-Za-z0-9_.]*$");
 
@@ -39,7 +39,7 @@ public final class V3ConfigCheck {
     private static final Pattern JA_A_PATTERN = Pattern.compile("^ja_a\\d+_\\d+$");
     private static final Pattern JA_K_PATTERN = Pattern.compile("^ja_k\\d+_\\d+$");
 
-    private V3ConfigCheck() {
+    private ConfigCheck() {
     }
 
     /** The distinct :name placeholder names of a statement, in first-use order, without the colon. A :: cast is not a placeholder. */
@@ -98,7 +98,7 @@ public final class V3ConfigCheck {
     }
 
     /**
-     * The complete list of v3 configuration problems: one plain sentence
+     * The complete list of configuration problems: one plain sentence
      * each, prefixed with the query name ({@code name: sentence}); connection
      * problems name the connection instead ({@code connection name: …}); the
      * paging dialect problem carries no prefix. An empty list means the
@@ -117,6 +117,12 @@ public final class V3ConfigCheck {
         // at load time, so the per-query loop below checks them with the
         // same rules as inline ones; a duplicate keeps its inline
         // definition there (reported here, so it is not double-reported).
+        if (config.legacyV3Block) {
+            problems.add("the v3 block is no longer read: move its contents to the top level.");
+        }
+        for (String legacy : config.legacySettings) {
+            problems.add("2.x settings are no longer supported: " + legacy + ".");
+        }
         if (config.manifestBroken) {
             problems.add("the configured query manifest (" + config.queryManifest + ") could not be read or parsed.");
         }
@@ -173,7 +179,7 @@ public final class V3ConfigCheck {
             for (var entry : host.queries.entrySet()) {
                 String name = entry.getKey();
                 AdapterConfig.QueryConfig query = entry.getValue();
-                if (query == null || !query.isV3()) {
+                if (query == null) {
                     continue;
                 }
                 // A duplicate (contract B.3.2) was already reported above
@@ -190,8 +196,8 @@ public final class V3ConfigCheck {
 
     private static void checkQuery(AdapterConfig config, String name,
                                    AdapterConfig.QueryConfig query, List<String> problems) {
-        boolean read = query.isV3Read();
-        boolean write = query.isV3Write();
+        boolean read = query.isRead();
+        boolean write = query.isWrite();
         if (!read && !write) {
             problems.add(name + ": kind must be read or write.");
         }
@@ -282,7 +288,7 @@ public final class V3ConfigCheck {
      * filter column identifier, none repeated, order asc|desc. The columns
      * must be NOT NULL and together identify a row uniquely (end with a
      * unique key) — a schema requirement documented wherever a keyset is
-     * declared. V3Engine.keysetColumns applies the same rules at request
+     * declared. QueryEngine.keysetColumns applies the same rules at request
      * time, so the two cannot drift.
      */
     static List<String> keysetProblems(AdapterConfig.QueryConfig query) {
@@ -290,7 +296,7 @@ public final class V3ConfigCheck {
         if (!query.hasKeyset) {
             return problems;
         }
-        if (query.isV3Write()) {
+        if (query.isWrite()) {
             problems.add("a write query must not declare a keyset.");
             return problems;
         }
