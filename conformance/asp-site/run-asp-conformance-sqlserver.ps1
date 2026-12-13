@@ -290,6 +290,19 @@ function Invoke-ExpressInstall {
                 if ($capText) { Write-Host "--- $capFile ---`n$capText" }
             }
         }
+        # The bootstrapper forks its real work (the stub prints
+        # "Downloading media..." and the parent exits while a child
+        # downloads ~1.2 GB): poll the media directory with real file
+        # checks until setup.exe lands or the bound runs out.
+        if (-not (Test-Path $mediaSetup)) {
+            Write-Host "bootstrapper returned; polling for setup.exe under $mediaDir (bounded real file checks)"
+            for ($poll = 1; $poll -le 120; $poll++) {
+                if (Test-Path $mediaSetup) { break }
+                $foundSetup = Get-ChildItem $mediaDir -Recurse -Filter 'setup.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
+                if ($foundSetup) { $mediaSetup = $foundSetup.FullName; break }
+            }
+            Write-Host "media poll done: setup at $mediaSetup exists=$(Test-Path $mediaSetup)"
+        }
         if (-not (Test-Path $mediaSetup)) {
             $bootLogs = @()
             foreach ($searchRoot in @($env:TEMP, $env:RUNNER_TEMP, (Join-Path $env:ProgramData 'Microsoft\SqlServer'))) {
