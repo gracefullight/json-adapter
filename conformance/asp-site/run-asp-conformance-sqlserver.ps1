@@ -278,8 +278,14 @@ function Invoke-ExpressInstall {
         if (-not (Test-Path $mediaSetup)) {
             # The bootstrapper logs under %TEMP%\SQLServer2022*; surface
             # the newest lines so a silent no-op download is diagnosable.
-            $bootLogs = Get-ChildItem (Join-Path $env:TEMP 'SQLServer2022*') -Recurse -Filter '*.log' -ErrorAction SilentlyContinue |
-                Sort-Object LastWriteTime -Descending | Select-Object -First 3
+            $bootLogs = @()
+            foreach ($searchRoot in @($env:TEMP, $env:RUNNER_TEMP, (Join-Path $env:ProgramData 'Microsoft\SqlServer'))) {
+                if (-not $searchRoot) { continue }
+                $bootLogs += Get-ChildItem $searchRoot -Recurse -Filter '*.log' -ErrorAction SilentlyContinue |
+                    Where-Object { $_.FullName -match 'SQLServer|SqlLocalDB|SQLEXPR|setup' } |
+                    Sort-Object LastWriteTime -Descending | Select-Object -First 3
+            }
+            $bootLogs = @($bootLogs | Sort-Object LastWriteTime -Descending | Select-Object -First 3)
             foreach ($blog in $bootLogs) {
                 Write-Host "--- tail of $($blog.FullName) ---"
                 Get-Content $blog.FullName -Tail 25 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_ }
