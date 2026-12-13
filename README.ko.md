@@ -18,6 +18,7 @@
 - [요청이 향하는 경로](#요청이-향하는-경로)
 - [요청 규격](#요청-규격)
 - [백엔드 어댑터](#백엔드-어댑터)
+- [Node와 SSR](#node와-ssr)
 - [브라우저 지원](#브라우저-지원)
 - [저장소의 파일](#저장소의-파일)
 - [개발](#개발)
@@ -372,6 +373,33 @@ PHP와 .NET 어댑터는 이 저장소에 포함되어 있습니다. 요청 규�
 .NET(`src/adapters/cs/`), JSP, Classic ASP 어댑터를 포함한 모든 어댑터는 이 문서를 따라야
 합니다. 이 저장소가 버전 관리하는 것은 클라이언트, 요청 규격, PHP 어댑터,
 .NET 어댑터입니다.
+
+## Node와 SSR
+
+ESM과 CommonJS 빌드는 `document`, `window`, `location`, `XMLHttpRequest`가 없는
+일반 Node(18 이상)와 서버 렌더링 앱(Next.js 등)에서도 동작합니다. `query`,
+`mutate`, `batch`, `queryAll`, `queryKeysetPages`, 진행률 없는 `upload`,
+`createTypedClient`, `createIdempotencyKey`, `configure`, `JsonAdapterError`를
+전역(또는 설정한) `fetch`로 사용할 수 있고, `AbortSignal`과 `timeout` 처리도
+그대로 동작합니다.
+
+절대 URL인 `endpoint`를 설정하세요. 브라우저 밖에서는 상대 엔드포인트를 해석할
+페이지도, 스크립트 디렉터리를 감지할 대상도 없으므로, 상대 경로나 누락된
+엔드포인트는 `fetch` 안에서 모호하게 실패하는 대신 절대 URL을 설정하라고
+알려 주는 `JsonAdapterError`(`code: 'config_error'`)로 거부됩니다.
+
+```js
+import * as db from '@gracefullight/json-adapter';
+
+db.configure({ endpoint: 'https://api.example.com/common/adapter/json_adapter.php' });
+const rows = await db.query('getUser', { id: 7 });
+```
+
+브라우저 전용인 것은 IIFE 스크립트 태그 빌드, 스크립트 디렉터리 기반
+엔드포인트 감지, `<input type="file">` 요소 업로드, `XMLHttpRequest`가 필요한
+업로드 진행률 보고(`onProgress`)입니다. 브라우저 밖에서는 `upload`가 진행률 없이
+`fetch`로 계속 동작하고, `onProgress`를 넘기면 명확한 `JsonAdapterError`
+(`code: 'config_error'`)로 거부됩니다.
 
 ## 브라우저 지원
 

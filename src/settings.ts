@@ -110,7 +110,7 @@ function missingEndpoint(kind: 'query' | 'upload'): JsonAdapterError {
   return new JsonAdapterError(
     'JsonAdapter: no ' +
       kind +
-      ' endpoint configured. Call db.configure({ endpoint }) first: in ESM/CJS bundles the script directory cannot be detected.',
+      ' endpoint configured. Call db.configure({ endpoint }) first with an absolute URL (e.g. https://api.example.com/json_adapter.php): outside a browser there is no page to detect a script directory from or to resolve a relative endpoint against.',
     {
       status: 0,
       code: 'config_error',
@@ -125,6 +125,7 @@ export function queryEndpoint(): string {
   if (!endpoint) {
     throw missingEndpoint('query');
   }
+  assertResolvableEndpoint(endpoint, 'query');
   return endpoint;
 }
 
@@ -134,7 +135,39 @@ export function uploadEndpoint(): string {
   if (!endpoint) {
     throw missingEndpoint('upload');
   }
+  assertResolvableEndpoint(endpoint, 'upload');
   return endpoint;
+}
+
+/**
+ * Outside a browser a relative endpoint has nothing to resolve against:
+ * Node's fetch would fail with a bare TypeError, and SSR has no page URL.
+ * In a browser the relative endpoint resolves against the page origin,
+ * exactly as before. The check only runs where `location` does not exist.
+ */
+function assertResolvableEndpoint(
+  endpoint: string,
+  kind: 'query' | 'upload',
+): void {
+  if (typeof location !== 'undefined') {
+    return;
+  }
+  try {
+    new URL(endpoint);
+  } catch {
+    throw new JsonAdapterError(
+      'JsonAdapter: the configured ' +
+        kind +
+        ' endpoint "' +
+        endpoint +
+        '" is not an absolute URL. Run in Node or SSR (no DOM), there is no page to resolve it against: call db.configure({ endpoint }) with an absolute URL (e.g. https://api.example.com/json_adapter.php).',
+      {
+        status: 0,
+        code: 'config_error',
+        title: 'Endpoint is not an absolute URL',
+      },
+    );
+  }
 }
 
 /**

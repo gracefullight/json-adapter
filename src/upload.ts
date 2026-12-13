@@ -53,7 +53,10 @@ function parseJson<T>(text: string): T | undefined {
 /**
  * upload posts a file as multipart form data and resolves with the stored
  * file information. With onProgress it uses XMLHttpRequest to observe the
- * upload, otherwise plain fetch.
+ * upload, otherwise plain fetch. Outside a browser (Node, SSR) there is no
+ * XMLHttpRequest to report progress through: upload then works through
+ * fetch without onProgress, and passing onProgress rejects with a clear
+ * JsonAdapterError instead of a ReferenceError.
  */
 export function upload(
   source: UploadSource,
@@ -70,6 +73,18 @@ export function upload(
     );
   }
   const endpoint = uploadEndpoint();
+  if (options.onProgress && typeof XMLHttpRequest === 'undefined') {
+    return Promise.reject(
+      new JsonAdapterError(
+        'JsonAdapter: upload progress (onProgress) needs XMLHttpRequest, which does not exist outside a browser (Node, SSR). Upload without onProgress to use fetch, or run the upload in a browser.',
+        {
+          status: 0,
+          code: 'config_error',
+          title: 'Upload progress needs a browser',
+        },
+      ),
+    );
+  }
   const form = buildFormData(file, options);
 
   if (options.onProgress) {

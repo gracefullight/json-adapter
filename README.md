@@ -18,6 +18,7 @@ one wire format, and backend adapters for PHP, Classic ASP, JSP and .NET.
 - [Where requests go](#where-requests-go)
 - [Wire format](#wire-format)
 - [Backend adapters](#backend-adapters)
+- [Node and SSR](#node-and-ssr)
 - [Browser support](#browser-support)
 - [Files in this repository](#files-in-this-repository)
 - [Development](#development)
@@ -430,6 +431,35 @@ set the PHP one up and [src/adapters/cs/README.md](src/adapters/cs/README.md) fo
 API is described as an OpenAPI 3.1 document in
 [docs/openapi.yaml](docs/openapi.yaml), and every adapter — the PHP one and the
 .NET (`src/adapters/cs/`), JSP and Classic ASP ones — must conform to it.
+
+## Node and SSR
+
+The ESM and CommonJS builds run in plain Node (18+) and in server-rendered
+apps (Next.js and similar) where `document`, `window`, `location` and
+`XMLHttpRequest` do not exist. `query`, `mutate`, `batch`, `queryAll`,
+`queryKeysetPages`, `upload` (without progress), `createTypedClient`,
+`createIdempotencyKey`, `configure` and `JsonAdapterError` all work there
+against a global (or configured) `fetch`, including `AbortSignal` and
+`timeout` handling.
+
+Configure an absolute `endpoint` URL: outside a browser there is no page to
+resolve a relative endpoint against or to detect a script directory from,
+so a relative or missing endpoint rejects with a `JsonAdapterError`
+(`code: 'config_error'`) telling you to configure an absolute URL instead of
+failing obscurely inside `fetch`.
+
+```js
+import * as db from '@gracefullight/json-adapter';
+
+db.configure({ endpoint: 'https://api.example.com/common/adapter/json_adapter.php' });
+const rows = await db.query('getUser', { id: 7 });
+```
+
+Browser-only: the IIFE script-tag build, script-directory endpoint
+detection, uploading an `<input type="file">` element, and upload progress
+reporting (`onProgress`, which needs `XMLHttpRequest`). Outside a browser
+`upload` still works through `fetch` without progress; passing `onProgress`
+rejects with a clear `JsonAdapterError` (`code: 'config_error'`).
 
 ## Browser support
 
