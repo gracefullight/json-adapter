@@ -58,16 +58,6 @@ public sealed class ConformanceTests
         var caseJson = JsonNode.Parse(File.ReadAllText(Path.Combine(Root, "conformance", "cases", fileName)))!.AsObject();
         var failures = new List<string>();
 
-        // Cases 03 and 86 pin the removed 2.x protocol (X-JA-Version: 2
-        // answered in its legacy shape). That protocol no longer exists,
-        // so those two shared files cannot pass as written; they are
-        // skipped here until the shared cases are updated centrally.
-        // Every other case runs unchanged.
-        if (fileName is "03-version-2.json" or "86-upload-version-2.json")
-        {
-            return;
-        }
-
         // One factory (and database pair) per case: the auth hook reads the
         // request headers itself, so repeat/after steps can run against the
         // same adapter and observe the state the first request left behind.
