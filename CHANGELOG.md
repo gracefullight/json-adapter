@@ -1,5 +1,17 @@
 # Changelog
 
+## [3.6.0](https://github.com/gracefullight/json-adapter/compare/v3.5.0...v3.6.0) (2026-12-13)
+
+
+### Features
+
+* cap the rows of an unpaged read (max_rows) ([#65](https://github.com/gracefullight/json-adapter/issues/65)) ([f6af073](https://github.com/gracefullight/json-adapter/commit/f6af0734489b953000bd905aea5da58147bd3a36))
+
+
+### Bug Fixes
+
+* **client:** work under Node and SSR without a DOM ([#63](https://github.com/gracefullight/json-adapter/issues/63)) ([b4384a6](https://github.com/gracefullight/json-adapter/commit/b4384a69423c8ec1f03578a532c02a52671ab5fe))
+
 ## [3.5.0](https://github.com/gracefullight/json-adapter/compare/v3.4.0...v3.5.0) (2026-12-13)
 
 
