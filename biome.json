@@ -59,15 +59,6 @@
       "assist": {
         "enabled": false
       }
-    },
-    {
-      "includes": ["json_adapter.js"],
-      "formatter": {
-        "enabled": false
-      },
-      "linter": {
-        "enabled": false
-      }
     }
   ]
 }

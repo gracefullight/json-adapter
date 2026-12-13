@@ -6,8 +6,8 @@ The reference implementation of the JsonAdapter backend contract
 runtime dependency. It serves one protocol from one pair of endpoint files:
 no `X-JA-Version` header, or `X-JA-Version: 3`, is served, and any other
 present value is refused with `400 bad_request`. The API is also described
-as an OpenAPI 3.1 document ([../../../docs/openapi-v3.yaml](../../../docs/openapi-v3.yaml))
-that every adapter must conform to; `tests/OpenApiV3ConformanceTest.php`
+as an OpenAPI 3.1 document ([../../../docs/openapi.yaml](../../../docs/openapi.yaml))
+that every adapter must conform to; `tests/OpenApiConformanceTest.php`
 validates this adapter's real responses against it.
 
 ## Files
@@ -147,7 +147,7 @@ when debug is off.
 No `X-JA-Version` header, or `X-JA-Version: 3`, is served; any other present
 value (including `2`) is `400 bad_request`. The full rules are
 [../../../docs/backend-contract.md](../../../docs/backend-contract.md) Part B; the
-OpenAPI description is [../../../docs/openapi-v3.yaml](../../../docs/openapi-v3.yaml).
+OpenAPI description is [../../../docs/openapi.yaml](../../../docs/openapi.yaml).
 
 ### Config
 

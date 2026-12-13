@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Shared protocol v3 conformance runner against a deployed adapter.
+// Shared conformance runner against a deployed adapter.
 //
 // Plain Node (no dependencies): reads conformance/fixture.json and
 // conformance/cases/*.json, resets the database once before every case

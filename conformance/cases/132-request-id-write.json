@@ -1,6 +1,6 @@
 {
   "name": "132-request-id-write",
-  "description": "A v3 write answers with X-Request-Id echoing a valid client id (contract B.8).",
+  "description": "A write answers with X-Request-Id echoing a valid client id (contract B.8).",
   "state": "seed",
   "request": {
     "method": "POST",

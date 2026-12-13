@@ -1,6 +1,6 @@
 {
   "name": "95-sweep-removes-old-unclaimed",
-  "description": "The sweep (contract B.9.3): a v3 upload triggers cleanup of unclaimed rows older than the 24h TTL (seeded here with an old created_at, no production seam) — the old unclaimed file and its row go away, a claimed old row and a fresh unclaimed row stay. The graceful upload itself answers 201.",
+  "description": "The sweep (contract B.9.3): an upload triggers cleanup of unclaimed rows older than the 24h TTL (seeded here with an old created_at, no production seam) — the old unclaimed file and its row go away, a claimed old row and a fresh unclaimed row stay. The graceful upload itself answers 201.",
   "state": "seed",
   "seed_uploads": [
     {

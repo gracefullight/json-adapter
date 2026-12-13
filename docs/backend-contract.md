@@ -8,394 +8,54 @@ reference implementation lives in [`src/adapters/php/`](../src/adapters/php/READ
 
 The key words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119.
 
-The same contract is available as OpenAPI 3.1 documents:
-[openapi.yaml](openapi.yaml) describes v2, and [openapi-v3.yaml](openapi-v3.yaml)
-describes v3. Each adapter must conform to the document for the protocol version
-it implements — the PHP adapter proves that its v2 responses match
-[openapi.yaml](openapi.yaml) in `src/adapters/php/tests/OpenApiConformanceTest.php`.
+There is one protocol. A request with no `X-JA-Version` header, or with
+`X-JA-Version: 3`, is served; any other present value, including `2`, is
+refused with `400 bad_request`. The client sends `X-JA-Version: 3` on every
+request.
 
-This document covers two protocol versions:
+The section numbering below (`B.1`, `B.2.4`, `B.9.3`, ...) is kept exactly as
+it was when this document described two protocols, because code comments in
+every adapter cite "contract B.x.y": the numbers are stable references, not
+a ranking. Nothing here is marked as one version among several.
 
-- **v2 (legacy, still supported)** — the original wire format used by existing
-  pages. A request selects it with the `X-JA-Version: 2` header. Adapters MUST
-  keep accepting v2 requests exactly as before.
-- **v3 (the default)** — the 3.0 wire format. A request with no
-  `X-JA-Version` header, or with `X-JA-Version: 3`, is v3.
+The same contract is available as [openapi.yaml](openapi.yaml), its OpenAPI
+3.1 description. Each adapter must conform to it — the PHP adapter proves
+its responses match [openapi.yaml](openapi.yaml) in
+`src/adapters/php/tests/OpenApiConformanceTest.php`.
 
-## Version selection and compatibility
+## Part B — the protocol
 
-| Topic | v2 (legacy, still supported) | v3 (default) |
-| --- | --- | --- |
-| Version selection | `X-JA-Version: 2` header | No `X-JA-Version` header, or `X-JA-Version: 3`; any other present value is refused with `400 bad_request` (reserved for future versions) |
-| Endpoints | `json_adapter.*`, `upload.*` | Same endpoint files |
-| Operation choice | Client sends `ja_type` (`getDBFunc` / `getDBCust` / `setDBFunc`) and HTTP method | Server decides from the configured query kind (`read` / `write`) |
-| Read | `GET` with `ja_type=getDBFunc` (or `getDBCust`) | `GET` with `name`, `params`, optional `filter`, optional `page`/`size`; or `POST` with a `{ "read": { ... } }` body (B.2.5) carrying the same fields with real JSON types |
-| Write | `POST` / `PUT` / `DELETE` with `ja_type=setDBFunc` | `POST` JSON body `{ "name", "params" }` |
-| Delete / update | Separate HTTP verbs carrying `setDBFunc` | A write query; the query's SQL defines the effect |
-| Database selection | Client sends `ja_host` | No `host`; each query declares its connection in server config |
-| Custom/raw query | `ja_type=getDBCust` / `getDBCust` flag | Removed; no client-selected custom query |
-| Parameters | Positional `ja_param` array bound to `?` in order | Named `params` object bound to `:name` placeholders |
-| Filters | `ja_filter` objects with `sign` aliases (`i`, `ni`, `btw`, ...) | `filter` objects with canonical `op` values |
-| Success envelope | `{ "code": 1, "data": ... }` for reads and writes | Read: `{ "data": ... }` or `{ "data": ..., "page": ... }`; write: `{ "affected": n, "insertId"?: n }` |
-| Handled error | HTTP 200 with `{ "code": 0, "message": "..." }` | HTTP 4xx/5xx with RFC 9457 `application/problem+json` |
-| Error detail | `detail` only when debug is on | `detail` only when debug is on |
-
-v2 and v3 share the same deployment model, the same server-side allowlist
-principle, the same filter-column allowlist rule, the same upload safety rules,
-and the same response safety headers. Adapters MAY serve both versions from one
-endpoint implementation.
+The operation is decided by the server's query configuration, not by the
+client: reads are `GET` (or a `POST` body read, B.2.5) with `name`,
+`params`, optional `filter` and optional `page`/`size` (or `after` for
+keyset paging, B.6); writes are `POST` JSON bodies `{ "name", "params" }`.
+There is no client-selected database host, no client-sent query type and no
+custom/raw query mode: each query declares its connection in server config,
+its parameters are a named `params` object bound to `:name` placeholders,
+and its filters are `filter` objects with canonical `op` values. A read
+answers `{ "data": ... }` (plus `page` when paging), a write answers
+`{ "affected": n, "insertId"?: n }`, and every handled error is an HTTP
+4xx/5xx RFC 9457 `application/problem+json` body whose `detail` appears
+only when debug is on.
 
 ---
-
-## Part A — v2 (legacy, still supported)
-
-The v2 protocol is the original JsonAdapter wire format, selected by
-`X-JA-Version: 2`. Adapters MUST continue to accept v2 requests exactly as
-described here so existing pages keep working.
-
-### A.1. Endpoints and deployment
-
-An adapter serves two endpoints next to the built JsonAdapter script:
-
-| Endpoint | Purpose | Requests |
-| --- | --- | --- |
-| `json_adapter.php` | database queries | GET, POST, PUT, DELETE |
-| `upload.php` | file uploads | POST (multipart) |
-
-The client resolves both relative to the directory its own script was served
-from. There is no runtime option to change them.
-
-### A.2. Wire format
-
-#### A.2.1 Query requests
-
-Every query request carries the same logical payload. The HTTP method decides
-how it is transported and which operations are allowed (section A.3.5):
-
-| Field | Meaning |
-| --- | --- |
-| `ja_host` | host id selecting a database connection; absent for 1.x pages that never sent it — the adapter MAY map that case to a configured default host |
-| `ja_type` | `getDBFunc` (read), `getDBCust` (custom read), `setDBFunc` (write) |
-| `ja_name` | query name; the adapter looks this up in its server-side allowlist |
-| `ja_param` | positional parameter values, one element per SQL placeholder |
-| `ja_paging` | the paging request (only on reads): `true`, `"true"` or `1` for page 1 at the adapter's default size, or `{ "page": 2, "size": 20 }` — GET serializes that object as `ja_paging[page]=2&ja_paging[size]=20`. The adapter MUST bound both values (section A.3.6) |
-| `ja_decode` | reserved; the reference adapter ignores it |
-| `ja_filter` | zero or more dynamic conditions (section A.2.3); never on plain inserts |
-
-`GET` transports the payload as a query string, serialized the way jQuery's
-`$.param` does (scalars become `ja_param[]=1`; objects become
-`ja_param[0][key]=v`; filters become `ja_filter[0][column]=age`):
-
-```text
-GET /common/adapter/json_adapter.php?ja_host=main&ja_type=getDBFunc&ja_name=getUser&ja_param[]=1&ja_filter[0][column]=age&ja_filter[0][sign]=gt&ja_filter[0][value]=10&ja_filter[0][format]=
-```
-
-`POST`, `PUT` and `DELETE` transport the same payload as a JSON body:
-
-```json
-{
-  "ja_host": "main",
-  "ja_type": "setDBFunc",
-  "ja_name": "updateUser",
-  "ja_param": ["eunkwang"],
-  "ja_filter": [
-    { "column": "code", "sign": "eq", "value": 7, "format": "" }
-  ]
-}
-```
-
-Every query request carries these request headers:
-
-| Header | Value |
-| --- | --- |
-| `content-type` | `application/json; charset=UTF-8` (even on GET, which has no body) |
-| `x-ja-callfrom` | URL of the calling page — client-supplied, NEVER trust it for authorization |
-| `x-ja-calltime` | unix time in seconds — client-supplied, never trust it |
-| `cache-control` | `no-cache` |
-
-A parameter element is a scalar (string, number, boolean or null) or a flat
-object; a flat object is bound as its values in key order. Deeper nesting MUST
-be refused. `GET` values are always strings after parsing — adapters SHOULD
-let the database driver coerce types.
-
-#### A.2.2 Upload requests
-
-`upload.php` receives a `multipart/form-data` POST with the fields:
-
-| Field | Meaning |
-| --- | --- |
-| `file` | the uploaded file |
-| `folder` | client-chosen destination folder **name** (section A.3.7) |
-| `type` | optional client hint (`image`, `video`, `document`, `excel`, …) selecting a configured rule group |
-| `size` | client-claimed maximum size in MB — MUST be ignored |
-| `width`, `height` | client-claimed maximum dimensions — MUST be ignored |
-
-The client renders the response body as text and parses it as JSON (in old
-browsers it reads the text out of a hidden iframe). The response MUST
-therefore be pure JSON with no HTML wrapper — including error responses.
-
-#### A.2.3 Filters
-
-A filter is one dynamic condition:
-
-| Field | Meaning |
-| --- | --- |
-| `column` | column name |
-| `sign` | comparison type, case-insensitive (section A.3.3) |
-| `value` | comparison value; an array for the multi-value signs |
-| `format` | formatting hint, e.g. `DATE`; unknown values MUST be ignored |
-
-When the client sends `null` as a value it sends the empty string instead.
-The client already rejects non-array values for `btw`, `between`, `in`, `i`,
-`notin` and `ni`; the adapter MUST re-validate everything (clients do not
-have to be trusted to enforce anything).
-
-### A.3. Security contract
-
-#### A.3.1 Allowlisted queries
-
-* Queries run only by name from a server-side allowlist: a configuration file
-  maps `ja_name` to a fixed SQL statement with placeholders, per `ja_host`.
-  The client never sends SQL, fragments of SQL, or operator characters —
-  anything beyond host, name, parameters, paging and filters MUST be ignored
-  or refused.
-* `ja_host` MUST be one of the configured host names (or the configured
-  default when absent). An unknown or missing host is an error.
-* `ja_name` MUST exist in that host's allowlist. An unknown name is an error.
-* The number of bound values MUST equal the number of placeholders in the
-  final statement. A mismatch is an error.
-
-#### A.3.2 Parameter binding
-
-Every value — `ja_param` entries and filter values alike — MUST reach the
-database as a bound parameter through the platform's parameter-binding API
-(PDO prepared statements in PHP). String concatenation of values into SQL is
-forbidden. Values are never cast, unescaped or partially trusted before
-binding.
-
-#### A.3.3 Filters
-
-A filter is only applied when all of the following hold; otherwise the
-adapter MUST refuse the request:
-
-1. `column` is in the query's allowed column list. The allowed list lives in
-   the adapter configuration, never in client input. As defense in depth,
-   columns MUST also match `^[A-Za-z_][A-Za-z0-9_.]*$` before being placed
-   into SQL.
-2. `sign` (case-insensitive) maps to exactly one fixed operator:
-
-| Client sign | SQL operator | Value shape |
-| --- | --- | --- |
-| `eq` | `=` | scalar |
-| `ne` | `<>` | scalar |
-| `lt` | `<` | scalar |
-| `le` | `<=` | scalar |
-| `gt` | `>` | scalar |
-| `ge` | `>=` | scalar |
-| `like` | `LIKE` | scalar (wildcards are part of the value, chosen by the site) |
-| `in`, `i` | `IN (?, …)` | array, 1 … N values (adapters MUST bound N; the reference adapter uses `filters.max_in_values`, default 100) |
-| `notin`, `ni` | `NOT IN (?, …)` | array, 1 … N values |
-| `btw`, `between` | `BETWEEN ? AND ?` | array of exactly 2 values |
-
-   Any other sign is an error.
-3. Every value satisfies the shape above, and array elements are scalars.
-4. The query's SQL contains a `{filters}` marker exactly once, written
-   directly after `WHERE` (e.g. `… WHERE {filters}`): the adapter replaces it
-   with the conditions joined by ` AND `, or with `1 = 1` when there are no
-   filters. A filter sent to a query without the marker MUST be refused —
-   a silently dropped condition can turn a targeted `UPDATE`/`DELETE` into a
-   full-table write. Placeholders on both sides of the marker keep their
-   textual order: bind left-side parameters, then filter values, then
-   right-side parameters.
-
-`format` is advisory. The reference adapter only converts values for `DATE`
-(`Y-m-d`); any other value is ignored. `format` never changes the operator
-or the column.
-
-#### A.3.4 Custom queries
-
-`ja_type=getDBCust` selects the custom-query branch. It MUST be refused
-unless the named query is explicitly marked as allowed for it (the reference
-adapter's `custom` flag). Default: refused.
-
-#### A.3.5 HTTP methods
-
-| Method | Allowed `ja_type` | Rule |
-| --- | --- | --- |
-| GET | `getDBFunc`, `getDBCust` | reads only: the named query MUST NOT be marked as a write |
-| POST, PUT, DELETE | `setDBFunc` | the named query MUST be marked as a write |
-
-Anything else is refused: GET never runs a write query, and POST/PUT/DELETE
-never run a read query.
-
-#### A.3.6 Paging
-
-The adapter first decides whether `ja_paging` requests paging. On GET every
-scalar is a query-string string, so the client's `paging: false` arrives as
-the literal string `"false"` and MUST be treated as paging off: a non-empty
-string is not automatically truthy. The decision rule is:
-
-| `ja_paging` value | Paging requested? |
-| --- | --- |
-| an object/array: `{ "page": 2, "size": 20 }`, or GET `ja_paging[page]=2&ja_paging[size]=20` | yes |
-| boolean `true` | yes |
-| boolean `false` | no |
-| string `"true"` or `"1"` (case-insensitive) | yes |
-| string `"false"`, `"0"` or `""` (case-insensitive) | no |
-| `null`, or the field absent | no |
-
-The reference adapter implements this decision in `ja_paging_requested()` in
-`src/adapters/php/src/database.php`.
-
-Paging is a read-only concern and everything the client sends lives in
-`ja_paging`: `true`, `"true"` or `1` means page 1 at the adapter's default
-page size, and an object carries the requested inputs as `page` and `size`
-(serialized `ja_paging[page]=2&ja_paging[size]=20` on GET). When paging is
-requested, the adapter MUST apply a maximum page size and MUST bound the page
-number. The reference adapter defaults missing or invalid fields to page 1
-and `paging.default_size`, caps `size` at `paging.max_size`, caps the page at
-10000, and answers with the paging envelope below. Total row count is taken
-from `SELECT COUNT(*)` over the same filtered statement.
-
-#### A.3.7 Authentication, CSRF and uploads
-
-* The adapter MUST expose an authentication hook the integrating site
-  implements (session check, same-origin or token check on writes). The
-  reference adapter calls it with
-  `array{method: string, is_write: bool, server: array, headers: array}` and
-  expects `true` to allow the request.
-* The adapter MUST refuse every write — `setDBFunc` on POST/PUT/DELETE, and
-  every upload — while the hook is not configured. Reads, however, run
-  without the auth hook: while no hook is configured, anyone who can reach
-  the endpoint can run every allowlisted read query anonymously. A site that
-  must not expose a query to anonymous users MUST configure the hook.
-* When the hook is configured it is called for every query request — reads
-  included — and every upload; a `false` return refuses the request.
-* CSRF guidance for the hook: enforce same-origin on writes by comparing the
-  exact origin against a configured allowlist. Take the `Origin` header, or
-  else the scheme + host + port parsed from `Referer` with `parse_url`, and
-  require strict equality with one of the allowed origins
-  (`in_array($origin, $allowedOrigins, true)`); refuse the write when neither
-  header is present. Prefix and substring checks MUST NOT be used:
-  `str_starts_with($origin, 'https://your-site.example')` is bypassed by
-  `https://your-site.example.evil.com`. Alternatively require a per-session
-  token header the site's pages send — a custom header cannot be attached
-  cross-origin without a CORS preflight, which makes its presence itself
-  evidence of same-origin or CORS-approved code. `x-ja-callfrom` is
-  client-controlled and MUST NOT be trusted alone.
-
-Upload rules:
-
-* Allowed extensions, allowed MIME types, maximum size and (for images)
-  maximum dimensions are decided by server configuration, keyed by the client
-  `type` hint (a configured default MAY cover requests without `type`).
-* The adapter MUST NOT trust the client's `type`, `size`, `folder`, file name
-  or declared content type. It MUST determine the MIME type itself (e.g.
-  from file content) and the real size from the received file.
-* `folder` MUST be one of the configured folder names, each mapped to a
-  server directory. The raw client string is never used as a path.
-* Stored file names are generated by the server (random, with a validated
-  extension). The original name is never part of the stored name.
-* Uploads are stored outside the web root, or in a directory with script
-  execution disabled, and served through the application. Configured public
-  URLs (when any) point at that serving path.
-* An image claiming to be an image (a `type` group with dimension limits)
-  MUST be decoded to verify dimensions; failure to decode is a refusal.
-
-#### A.3.8 Errors
-
-* Handled errors (unknown query, invalid filter, refused write, bad upload,
-  …) answer HTTP 200 with the error body below, so the client's success
-  handler receives the structured result and `db.promise.result` sees a falsy
-  `code`.
-* Unhandled failures answer HTTP 5xx with the same error shape.
-* Messages are short, stable and generic (`unknown query`, `invalid filter`,
-  `upload refused`, …). Exception text, SQL, stack traces, configuration and
-  log detail never reach the client; they go to the server log only.
-
-The error body, always:
-
-```json
-{ "code": 0, "message": "unknown query" }
-```
-
-#### A.3.9 Responses
-
-* Success (read): `{ "code": 1, "data": [ …rows ] }`, plus
-  `"page": { "page": 1, "size": 20, "total": 123, "total_pages": 7 }` when
-  paging was requested.
-* Success (write): `{ "code": 1, "data": { "affected": 1, "insert_id": "42" } }`
-  (`insert_id` present when the driver reports one).
-* Success (upload): `{ "code": 1, "data": { "file": "<generated name>", "folder": "<configured name>", "size": 12345, "url": "<public url>" } }`.
-* Response headers on every response:
-
-| Header | Value |
-| --- | --- |
-| `Content-Type` | `application/json; charset=utf-8` |
-| `X-Content-Type-Options` | `nosniff` |
-| `Cache-Control` | `no-store` |
-
-The client treats a truthy `code` as success (`db.promise.result`) and parses
-every 2xx body as JSON; a non-2xx status or a non-JSON body surfaces as a
-`fail` with `error`/`parsererror`.
-
-### A.4. Reference adapter (PHP)
-
-* `src/adapters/php/json_adapter.php`, `src/adapters/php/upload.php`: endpoints.
-* `src/adapters/php/src/http.php`: configuration load, request parsing, JSON responses,
-  logging, the auth hook.
-* `src/adapters/php/src/database.php`: allowlist lookup, filter building, paging, PDO
-  execution.
-* `src/adapters/php/src/upload_handler.php`: the upload rules.
-* `src/adapters/php/config.example.php`: documented configuration; copy to `config.php`.
-* `src/adapters/php/tests/`: PHPUnit suite (Composer dev dependency) against SQLite.
-
-Configuration keys: `debug`, `log`, `default_host`, `auth.hook`,
-`paging.default_size`, `paging.max_size`, `filters.max_in_values`,
-`hosts.<name>.{dsn,user,password,options,queries}`,
-`hosts.<name>.queries.<name>.{sql,write,custom,filters}`, and
-`uploads.{folders,types,default_type}` — see `src/adapters/php/config.example.php` and
-[`src/adapters/php/README.md`](../src/adapters/php/README.md).
-
-### A.5. Checklist for another-language adapters
-
-1. Parse both transports (query string with `$.param` shapes, JSON body).
-2. Load host → connection and query → SQL from a server-side config.
-3. Refuse unknown/missing host and name; refuse `getDBCust` without the
-   custom flag; enforce the method/type matrix.
-4. Bind every parameter and filter value; enforce placeholder counts.
-5. Enforce the column allowlist, sign table and value shapes; require the
-   `{filters}` marker.
-6. Bound paging; add the count + page envelope.
-7. Implement the auth hook and refuse unconfigured writes and uploads.
-8. Enforce the upload policy server-side; generate file names; store safely.
-9. Answer with the JSON shapes and headers above; log details server-side.
-10. Reproduce the PHPUnit coverage in the platform's test suite.
-
----
-
-## Part B — v3 (JsonAdapter 3.0)
-
-v3 is the default protocol. A request without an `X-JA-Version` header, or with
-`X-JA-Version: 3`, is served by v3. A request with `X-JA-Version: 2` MUST be
-handled by the v2 rules above. Adapters MUST keep accepting v2 requests
-unchanged.
 
 ### B.1. Endpoints and version selection
 
-v3 uses the same endpoint files as v2 (for example `json_adapter.php` and
-`upload.php`). The adapter selects the protocol by request header:
+The endpoints are the adapter's query and upload files next to the built
+client script (for example `json_adapter.php` and `upload.php`). There is one
+protocol; the version header only refuses:
 
-| Header | Protocol |
+| Header | Answer |
 | --- | --- |
-| missing | v3 (default) |
-| `X-JA-Version: 3` | v3 |
-| `X-JA-Version: 2` | v2 (legacy) |
-| present with any other value | refused with `400 bad_request` (reserved for future versions) |
+| missing | served |
+| `X-JA-Version: 3` | served |
+| present with any other value (including `2`) | refused with `400 bad_request` |
 
-A missing `X-JA-Version` header means v3. A present value that is neither `3`
-nor `2` MUST be refused with `400 bad_request` and code `bad_request`; it MUST
-NOT be treated as v2 or v3. This keeps future protocol versions unambiguous.
+A missing `X-JA-Version` header is served. A present value other than `3`
+MUST be refused with `400 bad_request` and code `bad_request` before anything
+runs; it MUST NOT be served by any other rules. The client always sends
+`X-JA-Version: 3`.
 
 The `X-JA-Version` header is a normal custom header. Cross-origin browser
 requests that include it trigger a CORS preflight, which is part of the CSRF
@@ -403,9 +63,9 @@ defence described in section B.8.
 
 ### B.2. Operations
 
-v3 has two data operations. The operation is decided by the server's query
-configuration, not by the client. The client never sends a database host, a
-query type, or a raw/custom query.
+There are two data operations. The operation is decided by the server's
+query configuration, not by the client. The client never sends a database
+host, a query type, or a raw/custom query.
 
 #### B.2.1 Read
 
@@ -550,7 +210,7 @@ writes exactly as it does to batch steps (B.2.3): a write that is not an insert
 never reports an `insertId`, never a stale id from an earlier statement on the
 same (possibly pooled) connection, and never generated keys a driver returns
 for an `UPDATE`. A single-write `INSERT` keeps reporting its `insertId` exactly
-as before. (v2 `insert_id` responses are not affected by this rule.)
+as before.
 
 `insertId` is a number when the driver reports a numeric identity; adapters MAY
 return a string when the underlying driver reports a non-numeric identity.
@@ -651,7 +311,7 @@ a batch when atomicity matters.
 
 #### B.2.4 Idempotency keys for writes
 
-A v3 write or batch `POST` MAY carry the request header
+A write or batch `POST` MAY carry the request header
 `Idempotency-Key: <key>`. The key lets a caller that timed out after the server
 already committed safely retry the same request: the adapter recognises the
 repeat and answers with the stored response instead of running the write a
@@ -665,7 +325,7 @@ the header entirely. An upload carrying the header is refused with
 - The site creates an idempotency table in the application database and names
   it in the adapter configuration **for that connection** (B.3) — one config
   idiom per adapter, the same concept: PHP `hosts.<connection>.idempotency_table`,
-  .NET `V3.Connections.<name>.IdempotencyTable`, JSP
+  .NET `JsonAdapter:Connections:<name>:IdempotencyTable`, JSP
   `hosts.<name>.idempotency_table`, Classic ASP a `JaV3ConnectionDef(connStr,
   table)` connections entry (a query may instead carry its own
   `idempotency_table`). The table name MUST match
@@ -878,10 +538,37 @@ A `POST` may carry several reads in one round trip:
 
 ### B.3. Query configuration
 
-Each v3 query is defined in server-side configuration. The client supplies only
+Each query is defined in server-side configuration. The client supplies only
 the query `name` and bound `params`.
 
-A v3 query definition MUST declare:
+Where a query lives, and how the adapter-wide settings are spelled, is the
+one place the adapters differ. Each adapter has one configuration shape:
+
+- **PHP**: top-level keys in `config.php` — `queries` (the allowlist),
+  `manifest` (the shared query manifest path, B.3.2) and `query_timeout`
+  (the default per-statement time limit, B.3.1). Connections stay under
+  `hosts.<name>` (`dsn`, `user`, `password`, `options` and the optional
+  per-connection `idempotency_table`); a query names its connection with
+  its `connection` key.
+- **.NET**: the `JsonAdapter` section of the application configuration —
+  `JsonAdapter:Connections` (`Provider`, `ConnectionString`, optional
+  `IdempotencyTable` per connection), `JsonAdapter:Queries` (the
+  allowlist), `JsonAdapter:Manifest` and `JsonAdapter:QueryTimeout`.
+  A query names its connection with `Connection`.
+- **JSP**: `hosts.<name>.queries` carries the allowlist (each host's
+  `dsn`/`jndiDataSource`, `idempotency_table` and queries); the top-level
+  `queryManifest` (B.3.2) and `queryTimeout` (B.3.1) sit beside `hosts`.
+  A query names its connection with `connection` (default: `defaultHost`).
+- **Classic ASP**: as it stands on `main` today, `cfg("queries")` holds the
+  allowlist built with `JaV3QueryDef(kind, connection, sql, params,
+  filters)`, `cfg("connections")` maps connection names to connection
+  strings (or `JaV3ConnectionDef(connStr, table)` entries naming an
+  idempotency table), and the top-level `query_manifest` and
+  `query_timeout` entries point at the shared manifest and set the default
+  time limit. (The Classic ASP adapter keeps its `JaV3*` helper names on
+  `main`; see `src/adapters/asp/config.example.asp`.)
+
+A query definition MUST declare:
 
 | Field | Meaning |
 | --- | --- |
@@ -893,21 +580,20 @@ A v3 query definition MUST declare:
 | `server_params` | optional: the server parameter names for this query — values come only from the auth hook (B.8), never from the client |
 | `filters` | for read queries that accept filters: the allowlisted column names |
 | `keyset` | optional, read queries only: the keyset (cursor) paging declaration — an ordered list of 1 to 3 `{ "column", "order" }` entries (`order` is `asc` or `desc`), in the adapter's config idiom (PHP/JSP `keyset`, .NET `Keyset`, Classic ASP `JaV3Keyset(def, Array(...))` wrapping a `JaV3QueryDef`) |
-=======
 | `timeout` | optional: a per-statement time limit in whole seconds for this query (B.3.1) — spelled `Timeout` in .NET configuration and declared with `JaV3QueryTimeout(def, seconds)` wrapping a `JaV3QueryDef` in Classic ASP; PHP and JSP use `timeout` |
 
-The v3 configuration MAY also declare one default time limit that applies to
-every v3 query of the adapter — one config idiom per adapter, the same
-concept: PHP `v3.query_timeout`, .NET `V3.QueryTimeout`, JSP a top-level
-`queryTimeout`, Classic ASP a top-level `query_timeout` config entry. A
-query's own `timeout` overrides the default. Neither set means no limit,
-exactly as before (B.3.1).
+The configuration MAY also declare one default time limit that applies to
+every query of the adapter — one config idiom per adapter, the same
+concept: PHP top-level `query_timeout`, .NET `JsonAdapter:QueryTimeout`,
+JSP a top-level `queryTimeout`, Classic ASP a top-level `query_timeout`
+config entry. A query's own `timeout` overrides the default. Neither set
+means no limit, exactly as before (B.3.1).
 
 #### B.3.2. The shared query manifest
 
 A site that runs more than one adapter — or moves between adapters — should
-not have to write the same v3 queries in every adapter's config idiom. A
-**query manifest** is one neutral JSON file holding the v3 query definitions
+not have to write the same queries in every adapter's config idiom. A
+**query manifest** is one neutral JSON file holding the query definitions
 only, in exactly the concepts of this section:
 
 ```json
@@ -971,11 +657,12 @@ only, in exactly the concepts of this section:
   documents the type hints as well.
 
 Each adapter MAY be pointed at a manifest file with one setting — the same
-concept in each adapter's config idiom: PHP `v3.manifest` (a filesystem
-path), .NET `V3.Manifest` (a filesystem path), JSP a top-level
-`queryManifest` (a filesystem path), Classic ASP a top-level `query_manifest`
-config entry (a filesystem path). Unset, no manifest is read and every query
-comes from the adapter's own configuration, exactly as before.
+concept in each adapter's config idiom: PHP top-level `manifest` (a
+filesystem path), .NET `JsonAdapter:Manifest` (a filesystem path), JSP a
+top-level `queryManifest` (a filesystem path), Classic ASP a top-level
+`query_manifest` config entry (a filesystem path). Unset, no manifest is
+read and every query comes from the adapter's own configuration, exactly as
+before.
 
 Rules, identical in every adapter:
 
@@ -1004,7 +691,7 @@ Rules, identical in every adapter:
 - The manifest is read in the adapter's own idiom and cadence: PHP reads it
   per request (its configuration is re-read per request), .NET and JSP read
   it when the adapter configuration loads, and Classic ASP stats the file
-  on every v3 request and re-reads it only when its path or
+  on every request and re-reads it only when its path or
   last-modified time changed (caching only the raw text — plain values —
   in Application state, never objects, which IIS refuses there; the
   parsed merge and the duplicate/broken state are computed per request
@@ -1017,8 +704,8 @@ Rules, identical in every adapter:
 The client package ships a small Node command, `json-adapter-gen-types`
 (basically `node bin/json-adapter-gen-types.mjs <manifest.json>`, no runtime
 dependency), that reads a manifest and writes a TypeScript declaration file:
-one entry per query carrying, for the typed client (Part B.11 in the
-client's `src/v3`):
+one entry per query carrying, for the typed client (the client's typed
+entry point):
 
 - the query `kind`;
 - its client parameter names — server parameters excluded — with a declared
@@ -1035,8 +722,8 @@ hint naming an undeclared parameter or carrying a value other than `string`,
 `number` or `boolean`, and a `row` hint carrying such a value. Generated
 output is deterministic: queries in manifest order, stable formatting.
 
-The generated type is consumed by a **typed entry point** on the client
-(`src/v3`): with it, `query`, `mutate`, `batch`, `queryAll` and the filter
+The generated type is consumed by a **typed entry point** on the client:
+with it, `query`, `mutate`, `batch`, `queryAll` and the filter
 builder accept only declared query names, require the declared parameters,
 reject unknown parameters at compile time, and type read rows when a `row`
 shape is declared. Without a generated type everything behaves and is typed
@@ -1044,8 +731,6 @@ exactly as today. There is **no run-time behaviour change**: the typed entry
 point issues byte-for-byte the same requests. (The typed client's exact
 generic shape is documented in the README's "Typed queries" section; it is a
 client-side convenience over this manifest, not a wire feature.)
->>>>>>> f23f7b6 (feat: query time limits and request ids)
-
 The connection a query names MAY declare an idempotency table for keyed writes
 (B.2.4) — the name of a table the site created in that connection's database,
 in the adapter's config idiom for that connection. An upload tracking table
@@ -1058,8 +743,8 @@ Rules:
   with `404 unknown_query`.
 - The query's `kind` MUST match the HTTP method. A mismatch is refused with
   `405 wrong_method`.
-- There is no `host` field in the v3 request and no client-selected connection.
-- There is no `custom`/raw query mode in v3. Every executable query is a named
+- There is no `host` field in the request and no client-selected connection.
+- There is no `custom`/raw query mode. Every executable query is a named
   server-side definition.
 - A query MAY declare a `keyset` for cursor paging (B.6): an ordered list of
   1 to 3 entries, each a `column` and an `order` (`asc` or `desc`). It is a
@@ -1079,9 +764,9 @@ Rules:
 
 #### B.3.1. Query time limits
 
-A v3 query definition MAY declare `timeout`: a time limit in **whole seconds**
-for each statement the query runs; the v3 configuration MAY declare one
-default for all v3 queries (B.3). A query's own value wins over the default.
+A query definition MAY declare `timeout`: a time limit in **whole seconds**
+for each statement the query runs; the configuration MAY declare one
+default for all queries (B.3). A query's own value wins over the default.
 **Neither set means no limit, exactly as today** — no statement timeout is
 applied and no behaviour changes. A set value MUST be a positive integer
 (whole seconds, at least 1); the configuration check reports any other value
@@ -1156,7 +841,7 @@ with a transaction still open.
 
 ### B.4. Named parameters
 
-v3 queries use named placeholders in SQL, for example:
+Queries use named placeholders in SQL, for example:
 
 ```sql
 SELECT id, name FROM users WHERE id = :id
@@ -1230,12 +915,10 @@ Rules:
 - Adapters MUST NOT rely on object key order for binding semantics; binding is
   by parameter name.
 
-For v2 requests, adapters continue to bind positional `?` placeholders as
-defined in Part A.
 
 ### B.5. Filters (read only)
 
-v3 filters are sent only on read requests. Writes take no client filters.
+Filters are sent only on read requests. Writes take no client filters.
 
 Filter JSON shape:
 
@@ -1300,7 +983,7 @@ X-JA-Version: 3
 
 ### B.6. Success responses
 
-v3 success responses use HTTP `200` with `Content-Type: application/json;
+Success responses use HTTP `200` with `Content-Type: application/json;
 charset=utf-8` (except upload, which uses HTTP `201`).
 
 #### Read without paging
@@ -1356,8 +1039,8 @@ Rules (one rule, no silent guessing):
 - `size` above the configured maximum is clamped to the maximum.
 - A missing `size` (when `page` is present) uses the configured default size.
 - `page.page` and `page.size` in the response report the values actually applied.
-- `page` above a maximum of 10000 is clamped to 10000, the same upper bound v2
-  applies (Part A, section A.3.6); `page.page` reports the applied value. Every
+- `page` above a maximum of 10000 is clamped to 10000; `page.page` reports
+  the applied value. Every
   adapter applies this cap, the ASP adapter included.
 - `page.total` is the total number of rows matching the query and filters.
 - `size` without `page` is ignored (no paging envelope is returned).
@@ -1493,7 +1176,7 @@ With an insert identity:
 
 ### B.7. Errors
 
-v3 errors use RFC 9457 Problem Details.
+Errors use RFC 9457 Problem Details.
 
 - Content type: `application/problem+json; charset=utf-8`
 - Status: the HTTP status of the error
@@ -1509,7 +1192,7 @@ v3 errors use RFC 9457 Problem Details.
 | `detail` | optional diagnostic detail; present only when the adapter's debug setting is on |
 
 The adapter MUST NOT leak SQL, stack traces, configuration, internal paths, or
-exception messages in v3 error responses unless debug is explicitly enabled.
+exception messages in error responses unless debug is explicitly enabled.
 When debug is disabled, `detail` is omitted.
 
 Each problem code has exactly one fixed `title`, used for every response with
@@ -1535,7 +1218,7 @@ Error mapping:
 
 | Status | `code` | When |
 | --- | --- | --- |
-| 400 | `bad_request` | malformed JSON/query, missing or unknown params, bad filter shape/operator/value, invalid paging values (non-integer `page`/`size`, `page` below 1, `size` below 1, a `total` value other than `true`/`false`), `after` beside `page` or beside `total`, `after` on a query without a keyset declaration, a malformed keyset cursor (not base64url, wrong version or shape, the wrong number of values, a non-scalar value), a body combining two of `read`/`reads`/`batch`/`name` (or carrying none), `uploads` beside `read`/`reads`, an unknown field inside a `read` entry, a body-read field of the wrong JSON type, a malformed `reads` envelope (not an array, 0 or more than 20 entries, an entry that is not an object — B.2.6), or a present `X-JA-Version` value other than `3` or `2` |
+| 400 | `bad_request` | malformed JSON/query, missing or unknown params, bad filter shape/operator/value, invalid paging values (non-integer `page`/`size`, `page` below 1, `size` below 1, a `total` value other than `true`/`false`), `after` beside `page` or beside `total`, `after` on a query without a keyset declaration, a malformed keyset cursor (not base64url, wrong version or shape, the wrong number of values, a non-scalar value), a body combining two of `read`/`reads`/`batch`/`name` (or carrying none), `uploads` beside `read`/`reads`, an unknown field inside a `read` entry, a body-read field of the wrong JSON type, a malformed `reads` envelope (not an array, 0 or more than 20 entries, an entry that is not an object — B.2.6), or a present `X-JA-Version` value other than `3` (including `2`) |
 | 401 | `unauthenticated` | no authenticated identity when the auth hook requires one |
 | 403 | `forbidden` | auth hook refused the request (including a hook that throws), no hook is configured for a write/upload, or a declared server parameter has no hook-supplied value (B.4) |
 | 404 | `unknown_query` | query name is not in the server allowlist |
@@ -1545,7 +1228,7 @@ Error mapping:
 | 409 | `idempotency_in_progress` | another request with the same `Idempotency-Key` is still running and has not committed yet; the client should retry later (B.2.4) |
 | 409 | `upload_unclaimed` | a write/batch `uploads` path is unknown to the tracking table or already claimed; nothing was written — the whole transaction rolled back (B.9) |
 | 413 | `too_large` | upload exceeds configured size limit |
-| 415 | `unsupported_type` | non-JSON `Content-Type` for a v3 write body, or upload content type/extension not allowed / content sniffing rejects the file |
+| 415 | `unsupported_type` | non-JSON `Content-Type` for a write body, or upload content type/extension not allowed / content sniffing rejects the file |
 | 500 | `server_error` | unexpected/internal failure, including a broken keyset declaration on a keyset read and a keyset column missing from (or NULL in) a result row |
 | 504 | `timeout` | a statement was stopped by the query's time limit (B.3.1), reported distinguishably by the driver (SQLSTATE, driver error number or exception type); in a batch the problem carries the step index, in a batch read only that entry fails; where no timeout can be told apart the failure stays `500 server_error` |
 
@@ -1723,7 +1406,7 @@ Auth hook result (so 401 and 403 are decidable):
   `allow` element (`true` = allow, `false` = deny, `null` = unauthenticated)
   and a `params` element holding the server parameter values (scalars keyed
   by parameter name). A PHP hook that returns the bare `true`/`false`/`null`
-  (the pre-existing form, including every v2 hook) supplies no values.
+  supplies no values.
   .NET, Java, and ASP MUST use the equivalent three-value result (for example
   an enum) or a nullable boolean with the same meaning (`true` = allow,
   `false` = deny, `null` = unauthenticated) and MUST document which form they
@@ -1740,14 +1423,11 @@ Auth hook result (so 401 and 403 are decidable):
 How each adapter's hook supplies server parameters on allow:
 
 - **PHP**: return `['allow' => true, 'params' => ['userId' => 7]]` (see above).
-  v2 calls ignore any `params` element, exactly like the bare boolean form.
-- **.NET**: overriding `AuthorizeV3OutcomeAsync` returns a
+- **.NET**: implementing `AuthorizeOutcomeAsync` returns a
   `JsonAdapterAuthOutcome` carrying `Result`
   (`Allow`/`Deny`/`Unauthenticated`) and `ServerParams`, a
   `Dictionary<string, object?>` of scalar values keyed by parameter name
-  (empty by default). Returning the bare `JsonAdapterAuthResult` enum from
-  `AuthorizeV3Async` keeps working unchanged and supplies nothing;
-  `AuthorizeAsync` (v2) is untouched.
+  (empty by default). There is no other auth method to implement.
 - **JSP/Java**: `JsonAdapterAuthorizer` keeps returning the three-value
   `AuthResult`; a hook that also supplies values additionally implements
   `JsonAdapterServerParams` (`Map<String, Object> serverParams(context,
@@ -1766,10 +1446,9 @@ same order. The supplied values are consulted only for the query's declared
 
 When no hook is configured:
 
-- v3 writes and uploads are refused with `403 forbidden` (and the adapter MUST
-  log that the hook is missing). This preserves the v2 "unconfigured write is
-  refused" safety rule.
-- v3 reads run without the hook, as in v2 — except that a query declaring
+- writes and uploads are refused with `403 forbidden` (and the adapter MUST
+  log that the hook is missing).
+- reads run without the hook — except that a query declaring
   server parameters cannot run: every declared server parameter is missing,
   so the request is refused with `403 forbidden` per B.4 and the query MUST
   NOT run. Configuring the hook to supply the values is the only way such a
@@ -1783,11 +1462,11 @@ The hook receives request context including:
 | `operation` | `read`, `write`, or `upload` |
 | `name` | query name for read/write operations; absent or null for upload |
 | `headers` | request headers |
-| `requestId` | the request id of this v3 request (B.8, "Request ids"): the valid client-supplied `X-Request-Id` or the generated one, exactly as answered in the response header. Spelled `request_id` in the PHP hook context and `request_id` in the Classic ASP context dictionary |
+| `requestId` | the request id of this request (B.8, "Request ids"): the valid client-supplied `X-Request-Id` or the generated one, exactly as answered in the response header. Spelled `request_id` in the PHP hook context and `request_id` in the Classic ASP context dictionary |
 
 #### Request ids
 
-Every v3 response — success, problem, upload and idempotency replay alike —
+Every response — success, problem, upload and idempotency replay alike —
 carries a response header `X-Request-Id`:
 
 - When the request sends an `X-Request-Id` header of **1 to 64 characters
@@ -1808,8 +1487,7 @@ carries a response header `X-Request-Id`:
   the auth hook context's `requestId` field (above) — so a failed client
   request can be matched to its server log lines by the id alone.
 - Response **bodies** do not carry the id: no new field in success or problem
-  bodies. v2 responses are not touched at all (no `X-Request-Id` header, no
-  log or hook-context change).
+  bodies.
 
 A cross-origin browser caller that wants to read the id MUST be allowed to:
 the deploying site exposes the header through
@@ -1823,12 +1501,12 @@ or batch-read entry calls the hook with operation `read`, `is_write` false and
 method** — a hook that treats every `POST` as a write (or every `GET` as a
 read) mis-authorizes body reads.
 
-For v2 compatibility, adapters MAY also provide the v2 context fields
-(`is_write`, `server`) when calling existing hooks.
+Adapters MAY also provide the older context fields (`is_write`, `server`)
+when calling existing hooks.
 
 CSRF defence for browser-based callers:
 
-- The custom `X-JA-Version` header makes v3 requests non-simple for CORS,
+- The custom `X-JA-Version` header makes requests non-simple for CORS,
   forcing a browser preflight for cross-origin calls. A cross-origin site that
   sends `Idempotency-Key` MUST also allow that header in
   `Access-Control-Allow-Headers`, and MAY expose `Idempotency-Replayed` through
@@ -1836,12 +1514,12 @@ CSRF defence for browser-based callers:
 - The auth hook SHOULD enforce an origin allowlist by comparing the `Origin`
   header (or the origin derived from `Referer` as a fallback) with strict
   equality against configured allowed origins.
-- The integrating site MAY require an additional CSRF/session header. The v3
+- The integrating site MAY require an additional CSRF/session header. The
   client will allow pages to send extra headers.
 - `x-ja-callfrom` remains client-controlled and MUST NOT be trusted as an auth
   or CSRF decision by itself.
 
-Response headers on every v3 response (success and error):
+Response headers on every response (success and error):
 
 | Header | Value |
 | --- | --- |
@@ -1852,11 +1530,12 @@ Response headers on every v3 response (success and error):
 
 ### B.9. Uploads
 
-v3 uploads use the same endpoint file as v2 and the same server-side safety
-rules. A v3 upload is any upload request that is not `X-JA-Version: 2` (no
-header or `X-JA-Version: 3`).
+Uploads use the adapter's upload endpoint file. An upload request with no
+`X-JA-Version` header or with `X-JA-Version: 3` is served; any other present
+value, including `2`, is refused with `400 bad_request` like any other
+endpoint.
 
-Rules (same as v2, restated):
+Rules:
 
 - Method: `POST` `multipart/form-data`. A request that is not
   `multipart/form-data`, or that carries no `file` part, is refused with
@@ -1946,7 +1625,7 @@ per adapter, the same concept:
   "ja_uploads", "ttl_hours": 24 }` (the `connection` key names a `hosts`
   entry).
 - .NET: `Uploads.Tracking` — `{ "Connection": "main", "Table": "ja_uploads",
-  "TtlHours": 24 }` (the connection is a `V3.Connections` name).
+  "TtlHours": 24 }` (the connection is a `JsonAdapter:Connections` name).
 - JSP: `uploads.tracking` — `{ "connection": "main", "table": "ja_uploads",
   "ttl_hours": 24 }` (the connection is a host name).
 - Classic ASP: the uploads dictionary carries `tracking_connection`,
@@ -2006,7 +1685,7 @@ non-numeric value is a configuration error (the configuration check reports
 it; at request time it is treated as the default rather than failing uploads
 or writes).
 
-When tracking is configured, a successful v3 upload inserts its row
+When tracking is configured, a successful upload inserts its row
 (`path`, not claimed, now) **before** answering `201`. If the insert fails,
 the adapter deletes the file it just stored and answers `500 server_error`:
 a tracked file must never exist without its row. (The insert runs on the
@@ -2014,7 +1693,7 @@ tracking connection, outside any write — an upload has no write transaction.)
 
 #### B.9.2. Claiming uploads in a write or batch
 
-A v3 write body and a v3 batch body MAY carry a top-level
+A write body and a batch body MAY carry a top-level
 `"uploads": ["<path>", ...]` — 1 to 50 paths, each the exact `path` value an
 upload response returned (B.2.2/B.2.3). While the field is absent the request
 runs exactly as before. The adapter then:
@@ -2052,7 +1731,7 @@ check that the file still exists on disk; the row is the record.
 
 #### B.9.3. Cleaning up unclaimed files (the sweep)
 
-No always-on component runs: on a v3 upload request, when tracking is
+No always-on component runs: on an upload request, when tracking is
 configured, the adapter opportunistically sweeps unclaimed files older than
 the time-to-live. The sweep is opportunistic and bounded:
 
@@ -2086,9 +1765,6 @@ Because uploads are the trigger, cleanup cadence follows upload traffic: a
 site with no uploads runs no sweep. Sites needing a guaranteed cadence MAY
 call the upload endpoint periodically with the site's own credentials.
 
-v2 uploads never record, claim, or sweep: tracking is a v3 feature, and a v2
-upload on a tracking-configured site stores its file without a row, exactly
-as today.
 
 Error examples:
 
@@ -2122,7 +1798,7 @@ Cache-Control: no-store
 
 ### Configuration check
 
-Every adapter MUST provide one validation routine that checks every v3 query
+Every adapter MUST provide one validation routine that checks every query
 definition ahead of requests and returns the complete list of problems — the
 query name plus a plain sentence each — rather than reporting the first
 failure when a request for that query arrives. The rules are the same in
@@ -2171,14 +1847,14 @@ changes: a valid query keeps working while another is broken, and a broken
 query still answers its existing `500 server_error`. The check only reports
 earlier — at application start (logged, never fatal) in .NET and JSP, as a
 command-line script that exits non-zero in PHP, and once per application
-start on the first v3 request (logged) in Classic ASP. The routine's rule
+start on the first request (logged) in Classic ASP. The routine's rule
 functions are reused in the request path where an engine already performs
 the same check, so the two cannot drift; no response changes, and there are
 no new settings, environment variables or switches.
 
-### B.10. v3 checklist for adapters
+### B.10. Checklist for adapters
 
-1. Detect `X-JA-Version`: missing means v3 (the default); `3` means v3; `2` means the v2 rules unchanged; any other present value is refused with `400 bad_request`.
+1. Detect `X-JA-Version`: missing or `3` is served; any other present value (including `2`) is refused with `400 bad_request`.
 2. Route reads to `GET` + query config `kind: read`; route writes to `POST` + query config `kind: write`.
 3. Refuse method/kind mismatches with `405 wrong_method`.
 4. Resolve queries by server-side name only; return `404 unknown_query` for unknown names.
@@ -2186,15 +1862,15 @@ no new settings, environment variables or switches.
 6. Validate filters against the query allowlist and operator rules; bind filter values.
 7. Apply paging only when `page` is present; enforce integer `page`/`size` rules (no silent guessing), clamp `size` above max, default missing `size`, report applied `page.size`, and return `page.total`. `total=true` (the default) runs the COUNT and the page query on one connection in one transaction (snapshot isolation only on MySQL/MariaDB, PostgreSQL and SQLite — never raised on SQL Server), ending the transaction on every path; `total=false` runs no COUNT, fetches `size + 1` rows and returns `page.hasMore` with no `total`. Any other `total` value is `400 bad_request`; `total` without `page` is ignored like `size`.
 8. Enforce auth hook result mapping (`allow`/`deny`/`unauthenticated`; PHP `true`/`false`/`null`; .NET/Java/ASP equivalent) and return RFC 9457 errors; no hook configured means writes/uploads `403` (logged) and reads run.
-9. Apply v2-equivalent upload safety rules and return the v3 upload success/error shapes.
+9. Apply the upload safety rules of B.9 and return the upload success/error shapes.
 10. Emit `Cache-Control: no-store` and `X-Content-Type-Options: nosniff` on every response.
 11. Batch writes (B.2.3): accept `{ "batch": [...] }` with 1–50 steps and no top-level `name`/`params`; every step must be a `kind: write` query on one shared connection; run the auth hook per step and validate every step's parameters (server/array parameters and `$insertId` references included) before the transaction starts; then run all steps in order in one transaction, bind each `$insertId` reference to the earlier step's insert id, roll back on any database error, failed `expect.affected`, or missing referenced insert id, and commit or roll back on every path — never leaving a transaction open. Failed expectations answer `409 batch_failed`; every batch failure tied to one step carries its zero-based `step` index.
-12. Configuration check: provide one validation routine checking every v3 query definition ahead of requests (kind/sql/connection, placeholder and declaration agreement ignoring `::` casts, params/server_params/array_params overlap rules, `{filters}` marker rules for reads and writes, filter column identifiers, engine-generated `ja_*` name collisions, idempotency table name and paging dialect) and returning the complete list of problems (query name plus a plain sentence each); run it at application start (logged, never fatal), as an exit-code script, or once per application start as the adapter's idiom requires — per-request behaviour never changes.
-13. Idempotency keys (B.2.4): a v3 write/batch `POST` may carry `Idempotency-Key` (1–128 visible ASCII, else `400 bad_request`); reads ignore it and uploads refuse it with `400`. The connection's configured idempotency table (identifier pattern, else `500 server_error` when a keyed request arrives; absent, `400 bad_request` and nothing runs) stores the key with a fingerprint covering the query/step names, client parameters (with batch `$insertId` references and `expect` values), any `uploads`, and the bound server-supplied values. Run the auth hook first on every request, replays included. In one transaction on the write's connection: insert the key row, run the write/batch, store the success body, commit — any failure rolls back and leaves no key. A repeat with the same fingerprint answers the stored body with `Idempotency-Replayed: true` and runs nothing; a different fingerprint answers `409 idempotency_mismatch` and never the stored body. When the key insert fails, roll back and look the key up to decide replay / mismatch / `409 idempotency_in_progress` instead of trusting driver duplicate-key codes; no row found means answer the original error. The adapter never creates or cleans the table.
+12. Configuration check: provide one validation routine checking every query definition ahead of requests (kind/sql/connection, placeholder and declaration agreement ignoring `::` casts, params/server_params/array_params overlap rules, `{filters}` marker rules for reads and writes, filter column identifiers, engine-generated `ja_*` name collisions, idempotency table name and paging dialect) and returning the complete list of problems (query name plus a plain sentence each); run it at application start (logged, never fatal), as an exit-code script, or once per application start as the adapter's idiom requires — per-request behaviour never changes.
+13. Idempotency keys (B.2.4): a write/batch `POST` may carry `Idempotency-Key` (1–128 visible ASCII, else `400 bad_request`); reads ignore it and uploads refuse it with `400`. The connection's configured idempotency table (identifier pattern, else `500 server_error` when a keyed request arrives; absent, `400 bad_request` and nothing runs) stores the key with a fingerprint covering the query/step names, client parameters (with batch `$insertId` references and `expect` values), any `uploads`, and the bound server-supplied values. Run the auth hook first on every request, replays included. In one transaction on the write's connection: insert the key row, run the write/batch, store the success body, commit — any failure rolls back and leaves no key. A repeat with the same fingerprint answers the stored body with `Idempotency-Replayed: true` and runs nothing; a different fingerprint answers `409 idempotency_mismatch` and never the stored body. When the key insert fails, roll back and look the key up to decide replay / mismatch / `409 idempotency_in_progress` instead of trusting driver duplicate-key codes; no row found means answer the original error. The adapter never creates or cleans the table.
 14. Body reads and batch reads (B.2.5/B.2.6): accept `{ "read": { ... } }` and `{ "reads": [ entry, ... ] }` (1–20 entries) on the query endpoint's `POST`, with real JSON types for `params`/`filter`/`page`/`size`/`total`/`after` and the same validation, authorization, responses and errors as the GET read. A body carries exactly one of `read`, `reads`, `batch`, `name` — any combination (or none, or `uploads` beside `read`/`reads`) is `400 bad_request`; `Idempotency-Key` is ignored. A write query named in `read`/`reads` is `405 wrong_method` (a read query as a single write stays `405` too). The auth hook runs per read with operation `read`, `is_write` false and `method` `POST` — document that hooks must key on the operation, not the method. Batch-read entries are independent (no transaction across entries): each is authorized, validated and run on its own in order, and the response is `200 { "results": [ { "status": n, "body": ... }, ... ] }` with that entry's problem body on failure; only a malformed envelope (not an array, 0 or more than 20 entries, a non-object entry) is a whole-request `400`.
-15. Upload tracking and claiming (B.9): opt-in via the upload configuration naming the tracking table and its connection (identifier pattern, else `500 server_error` when a tracking operation runs; the configuration check reports it, a missing connection, and a non-positive `ttl_hours`). A tracked v3 upload inserts its row before answering `201` (delete the file and answer `500` when the insert fails) and its success body gains `path` (`<folder>/<file>`); untracked uploads and v2 uploads are unchanged. A write/batch body `uploads` (1–50 non-empty strings, duplicates collapse, else `400 bad_request`) claims inside the write's transaction — a single write with `uploads` runs in a transaction like a keyed write — verifying by affected count: unknown or already-claimed paths roll everything back with `409 upload_unclaimed` (title `Upload not claimable`, no `step` for batches); tracking absent or on another connection is `400 bad_request`. Keyed writes claim in the key transaction and cover `uploads` in the fingerprint, so replays never claim twice.
-16. Unclaimed cleanup (B.9.3): on a v3 upload, at most once per fixed 1-hour interval (Application state in Classic ASP, a static in .NET/JSP, a stamp file beside the uploads in PHP), delete at most 100 unclaimed rows older than `ttl_hours` (default 24) and their files, oldest first. Resolve each row's path inside the configured folders before unlinking (directly inside the folder directory; a row pointing elsewhere is logged and skipped, never followed); a missing file still loses its row. A sweep failure is logged and never fails the upload; no always-on component exists.
+15. Upload tracking and claiming (B.9): opt-in via the upload configuration naming the tracking table and its connection (identifier pattern, else `500 server_error` when a tracking operation runs; the configuration check reports it, a missing connection, and a non-positive `ttl_hours`). A tracked upload inserts its row before answering `201` (delete the file and answer `500` when the insert fails) and its success body gains `path` (`<folder>/<file>`); untracked uploads are unchanged. A write/batch body `uploads` (1–50 non-empty strings, duplicates collapse, else `400 bad_request`) claims inside the write's transaction — a single write with `uploads` runs in a transaction like a keyed write — verifying by affected count: unknown or already-claimed paths roll everything back with `409 upload_unclaimed` (title `Upload not claimable`, no `step` for batches); tracking absent or on another connection is `400 bad_request`. Keyed writes claim in the key transaction and cover `uploads` in the fingerprint, so replays never claim twice.
+16. Unclaimed cleanup (B.9.3): on an upload, at most once per fixed 1-hour interval (Application state in Classic ASP, a static in .NET/JSP, a stamp file beside the uploads in PHP), delete at most 100 unclaimed rows older than `ttl_hours` (default 24) and their files, oldest first. Resolve each row's path inside the configured folders before unlinking (directly inside the folder directory; a row pointing elsewhere is logged and skipped, never followed); a missing file still loses its row. A sweep failure is logged and never fails the upload; no always-on component exists.
 17. Keyset (cursor) paging (B.6): a read query may declare `keyset` — 1 to 3 ordered `{column, order}` entries (identifier-pattern columns, `asc`/`desc`; the columns MUST be `NOT NULL` and together unique — end with a unique key). The presence of `after` selects it (`after=`/`null` first page, `after=<cursor>`/`"<cursor>"` later pages; body/batch entries carry it as a JSON string or null); `size` defaults/clamps as in page paging. `after` beside `page` or beside `total` is `400`; `after` on a query without a keyset is `400`; a malformed cursor (not base64url of `{v:1, values:[...]}`, wrong version/arity, a non-scalar or null value) is `400`. Wrap the filtered SQL and add the portable condition `(c1 > ?) OR (c1 = ? AND c2 > ?)` per column direction (`<` for desc), `ORDER BY` the columns with their directions, and a `size + 1` limit in the paging dialect — all cursor values bound, never concatenated, no growing OFFSET, no page clamp, no COUNT. Answer `{data, page:{size, hasMore, next}}` with `next` the opaque cursor (base64url of `{v:1, values:[...]}`) of the last returned row when `hasMore`, else `null`; the cursor is unsigned by design (it can only move the caller's position inside rows its query/filters/server params already allow). A keyset column missing from or NULL in a result row, or a broken keyset declaration used by a keyset read, is `500 server_error`. The configuration check validates the declaration (shape, count, identifier, no duplicate column, direction, read-only).
 18. Query time limits (B.3.1): accept an optional per-query `timeout` and one adapter-wide default (same concept in each adapter's config idiom;unset means no limit, exactly as before; a query's own value wins). The configuration check requires positive integers in whole seconds. Apply the limit per statement with what the platform offers — JDBC `Statement.setQueryTimeout`, ADO.NET `DbCommand.CommandTimeout`, ADO `Command.CommandTimeout`; PHP/PDO has no portable timeout, so apply the database's own mechanism per driver (pgsql `SET LOCAL statement_timeout` inside a transaction, mysql `MAX_EXECUTION_TIME` for SELECTs, the sqlsrv query-timeout attribute) and never claim enforcement the driver does not provide (sqlite and others: not enforced, and the check/README say so). The COUNT and the page query each get the limit; bookkeeping statements never carry it. A statement the driver reports as stopped by the limit answers `504 timeout` (title `Query timeout`) — batch: transaction rolled back, problem carries `step`; batch read: only that entry fails — where it cannot be told apart the existing `500 server_error` stays. No timed-out statement leaves a transaction open: commit or roll back (or discard) on every path.
-19. Request ids (B.8): every v3 response (success, problem, upload, replay) carries `X-Request-Id` — the request's `X-Request-Id` header verbatim when it is 1–64 characters from `A-Z a-z 0-9 . _ -`, otherwise a generated random id (32 lowercase hex from the platform's secure source; Classic ASP `JaRandomHex(16, config)`). The same id appears in every log line for the request and in the auth hook context (`requestId`; PHP/ASP `request_id`). Bodies gain no field; v2 responses are untouched.
-20. Shared query manifest (B.3.2): accept one optional manifest path setting (same concept per adapter: PHP `v3.manifest`, .NET `V3.Manifest`, JSP top-level `queryManifest`, Classic ASP top-level `query_manifest`) naming a neutral JSON file whose `queries` object holds the v3 definitions (kind/connection/sql/params/server_params/array_params/filters/keyset/timeout; `param_types`/`row` type hints are generator-only and ignored at run time). Connections are named, never secret-bearing, in the manifest. Inline queries keep working alongside it; a name declared in both places is reported by the configuration check and answers `500 server_error`. A missing or unparsable manifest is reported by the check, makes manifest queries unavailable (`404 unknown_query`), and never breaks inline queries. The configuration check validates manifest queries with the same rules as inline ones.
+19. Request ids (B.8): every response (success, problem, upload, replay) carries `X-Request-Id` — the request's `X-Request-Id` header verbatim when it is 1–64 characters from `A-Z a-z 0-9 . _ -`, otherwise a generated random id (32 lowercase hex from the platform's secure source; Classic ASP `JaRandomHex(16, config)`). The same id appears in every log line for the request and in the auth hook context (`requestId`; PHP/ASP `request_id`). Bodies gain no field.
+20. Shared query manifest (B.3.2): accept one optional manifest path setting (same concept per adapter: PHP top-level `manifest`, .NET `JsonAdapter:Manifest`, JSP top-level `queryManifest`, Classic ASP top-level `query_manifest`) naming a neutral JSON file whose `queries` object holds the query definitions (kind/connection/sql/params/server_params/array_params/filters/keyset/timeout; `param_types`/`row` type hints are generator-only and ignored at run time). Connections are named, never secret-bearing, in the manifest. Inline queries keep working alongside it; a name declared in both places is reported by the configuration check and answers `500 server_error`. A missing or unparsable manifest is reported by the check, makes manifest queries unavailable (`404 unknown_query`), and never breaks inline queries. The configuration check validates manifest queries with the same rules as inline ones.

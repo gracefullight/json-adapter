@@ -1,14 +1,14 @@
-# Shared protocol v3 conformance suite
+# Shared conformance suite
 
 One language-neutral fixture and one JSON file per case describe the whole
-protocol v3 contract (docs/backend-contract.md Part B). Every adapter — PHP,
+contract (docs/backend-contract.md Part B). The suite holds 140 cases. Every adapter — PHP,
 .NET, JSP today, Classic ASP on a Windows machine tomorrow — runs the same
 cases, so behaviour drift between adapters is caught by the suite rather
 than noticed by a person.
 
 ## Layout
 
-- `manifest.json` — the shared query manifest (contract B.3.2): the v3
+- `manifest.json` — the shared query manifest (contract B.3.2): the
   query definitions (kind, connection, sql, params, server_params,
   array_params, filters, keyset, timeout, plus the generator-only
   `param_types`/`row` type hints on a few queries), the one file every
@@ -176,15 +176,15 @@ fixture's auth header. Per adapter:
 - **PHP**: copy `src/adapters/php/config.example.php` to `config.php` next to
   `json_adapter.php`; set `hosts.main` to the fixture database with
   `idempotency_table` named, `hosts.other` to the second database with no
-  table, `paging`/`filters` from the fixture, `v3.manifest` pointing at
+  table, `paging`/`filters` from the fixture, top-level `manifest` pointing at
   `conformance/manifest.json` (the shared manifest, contract B.3.2 — no
-  inline `v3.queries`), `uploads` from the fixture (each folder's `dir` a
+  inline `queries`), `uploads` from the fixture (each folder's `dir` a
   writable scratch directory, its `url` the fixture prefix), and the auth
   hook below. Serve with any PHP web server or `php -S`.
-- **.NET**: set the `JsonAdapter` section (`Hosts`, `V3.Connections`,
-  `V3.Manifest` pointing at `conformance/manifest.json`, `Paging`,
+- **.NET**: set the `JsonAdapter` section (`Connections`,
+  `Manifest` pointing at `conformance/manifest.json`, `Paging`,
   `Filters`, `Uploads`) from the fixture in appsettings (each upload
-  folder's `Dir` a writable scratch directory; no inline `V3.Queries`),
+  folder's `Dir` a writable scratch directory; no inline `Queries`),
   and register the auth hook below as the `IJsonAdapterAuth` implementation.
 - **JSP**: write a `jsonadapter.config` (JSONC or properties) with `hosts`
   from the fixture (DSN/JNDI, `idempotency_table` — note the JSP lookup

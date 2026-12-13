@@ -1,6 +1,6 @@
 {
   "name": "131-request-id-read",
-  "description": "A v3 read answers with X-Request-Id echoing a valid client id (contract B.8).",
+  "description": "A read answers with X-Request-Id echoing a valid client id (contract B.8).",
   "state": "seed",
   "request": {
     "method": "GET",

@@ -56,7 +56,7 @@ config) do. Serve one of the other adapters and set its endpoint:
 | Adapter | Endpoint to configure | Where its config lives |
 | --- | --- | --- |
 | PHP (this example) | `endpoint.php` (locally; `json_adapter.php` when deployed as-is) | `examples/quickstart-php/config.php` |
-| .NET | `/json_adapter` | `src/adapters/cs/JsonAdapter/appsettings.json` (`JsonAdapter.V3.Queries`) |
+| .NET | `/json_adapter` | `src/adapters/cs/JsonAdapter/appsettings.json` (`JsonAdapter:Queries`) |
 | JSP | `json_adapter.jsp` | `src/adapters/jsp/src/main/resources/jsonadapter.example.jsonc` |
 | Classic ASP | `json_adapter.asp` | `config.asp` (see `src/adapters/asp/config.example.asp`) |
 

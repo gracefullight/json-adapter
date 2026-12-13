@@ -1,8 +1,8 @@
 /**
- * Simulated protocol v3 backend for the demo site.
+ * Simulated backend for the demo site.
  *
  * This module is NOT part of the library: it is only bundled into the demo
- * site (and imported by the site example tests). It answers the v3 requests
+ * site (and imported by the site example tests). It answers requests
  * the real client (`src/`) sends, for a handful of named queries over an
  * in-memory dataset, following docs/backend-contract.md Part B: read
  * success/problem shapes, filters, page and keyset paging, writes with

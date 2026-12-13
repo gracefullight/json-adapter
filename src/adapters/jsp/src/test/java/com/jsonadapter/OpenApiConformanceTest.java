@@ -26,7 +26,7 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * Validates real responses (success and errors) against docs/openapi-v3.yaml.
+ * Validates real responses (success and errors) against docs/openapi.yaml.
  */
 public class OpenApiConformanceTest {
     private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -41,8 +41,8 @@ public class OpenApiConformanceTest {
     @BeforeAll
     static void loadSpec() throws Exception {
         Path specPath =
-                Path.of("..", "..", "..", "docs", "openapi-v3.yaml").normalize();
-        assertTrue(Files.exists(specPath), "docs/openapi-v3.yaml must exist at " + specPath.toAbsolutePath());
+                Path.of("..", "..", "..", "docs", "openapi.yaml").normalize();
+        assertTrue(Files.exists(specPath), "docs/openapi.yaml must exist at " + specPath.toAbsolutePath());
         Object loaded = new Yaml().load(Files.readString(specPath));
         spec = MAPPER.readTree(MAPPER.writeValueAsString(loaded));
     }
@@ -112,21 +112,21 @@ public class OpenApiConformanceTest {
     void readSuccessConforms() throws Exception {
         JsonNode body = query("GET", "name=getUser&params=" + enc("{\"id\":1}"), null);
         assertConformsToResponse("/json_adapter", "get", "200", body);
-        assertConformsToSchema("V3ReadSuccess", body);
+        assertConformsToSchema("ReadSuccess", body);
     }
 
     @Test
     void pagedReadSuccessConforms() throws Exception {
         JsonNode body = query("GET", "name=listUsers&params=" + enc("{}") + "&page=1&size=2", null);
         assertConformsToResponse("/json_adapter", "get", "200", body);
-        assertConformsToSchema("V3PagedReadSuccess", body);
+        assertConformsToSchema("PagedReadSuccess", body);
     }
 
     @Test
     void writeSuccessConforms() throws Exception {
         JsonNode body = query("POST", null, "{\"name\":\"insertUser\",\"params\":{\"name\":\"eve\",\"age\":99}}");
         assertConformsToResponse("/json_adapter", "post", "200", body);
-        assertConformsToSchema("V3WriteSuccess", body);
+        assertConformsToSchema("WriteSuccess", body);
     }
 
     @Test
@@ -137,7 +137,7 @@ public class OpenApiConformanceTest {
                         + "{\"name\":\"insertUser\",\"params\":{\"name\":\"frank\",\"age\":98}}"
                         + "]}");
         assertConformsToResponse("/json_adapter", "post", "200", body);
-        assertConformsToSchema("V3BatchSuccess", body);
+        assertConformsToSchema("BatchSuccess", body);
     }
 
     @Test
@@ -148,7 +148,7 @@ public class OpenApiConformanceTest {
         assertEquals("batch_failed", body.get("code").asText());
         assertEquals(0, body.get("step").asInt());
         assertConformsToResponse("/json_adapter", "post", "409", body);
-        assertConformsToSchema("V3ProblemDetails", body);
+        assertConformsToSchema("ProblemDetails", body);
     }
 
     @Test
@@ -156,7 +156,7 @@ public class OpenApiConformanceTest {
         JsonNode body = query("GET", "name=nope&params=" + enc("{}"), null);
         assertEquals(404, body.get("status").asInt());
         assertConformsToResponse("/json_adapter", "get", "404", body);
-        assertConformsToSchema("V3ProblemDetails", body);
+        assertConformsToSchema("ProblemDetails", body);
     }
 
     @Test
@@ -164,7 +164,7 @@ public class OpenApiConformanceTest {
         JsonNode body = query("GET", "name=insertUser&params=" + enc("{\"name\":\"x\",\"age\":1}"), null);
         assertEquals(405, body.get("status").asInt());
         assertConformsToResponse("/json_adapter", "get", "405", body);
-        assertConformsToSchema("V3ProblemDetails", body);
+        assertConformsToSchema("ProblemDetails", body);
     }
 
     @Test
@@ -172,7 +172,7 @@ public class OpenApiConformanceTest {
         JsonNode body = query("GET", "name=listUsers&params=" + enc("{}") + "&page=abc", null);
         assertEquals(400, body.get("status").asInt());
         assertConformsToResponse("/json_adapter", "get", "400", body);
-        assertConformsToSchema("V3ProblemDetails", body);
+        assertConformsToSchema("ProblemDetails", body);
     }
 
     @Test
@@ -181,7 +181,7 @@ public class OpenApiConformanceTest {
         JsonNode body = query("GET", "name=getUser&params=" + enc("{\"id\":1}"), null);
         assertEquals(403, body.get("status").asInt());
         assertConformsToResponse("/json_adapter", "get", "403", body);
-        assertConformsToSchema("V3ProblemDetails", body);
+        assertConformsToSchema("ProblemDetails", body);
     }
 
     @Test
@@ -190,7 +190,7 @@ public class OpenApiConformanceTest {
         JsonNode body = query("GET", "name=getUser&params=" + enc("{\"id\":1}"), null);
         assertEquals(401, body.get("status").asInt());
         assertConformsToResponse("/json_adapter", "get", "401", body);
-        assertConformsToSchema("V3ProblemDetails", body);
+        assertConformsToSchema("ProblemDetails", body);
     }
 
     @Test
@@ -203,7 +203,7 @@ public class OpenApiConformanceTest {
         JsonNode body = MAPPER.readTree(resp.body());
         assertEquals(415, body.get("status").asInt());
         assertConformsToResponse("/json_adapter", "post", "415", body);
-        assertConformsToSchema("V3ProblemDetails", body);
+        assertConformsToSchema("ProblemDetails", body);
     }
 
     @Test
@@ -217,7 +217,7 @@ public class OpenApiConformanceTest {
         assertEquals(201, resp.getStatus());
         JsonNode body = MAPPER.readTree(resp.body());
         assertConformsToResponse("/upload", "post", "201", body);
-        assertConformsToSchema("V3UploadSuccess", body);
+        assertConformsToSchema("UploadSuccess", body);
     }
 
     @Test
@@ -233,7 +233,7 @@ public class OpenApiConformanceTest {
         assertEquals(413, resp.getStatus());
         JsonNode body = MAPPER.readTree(resp.body());
         assertConformsToResponse("/upload", "post", "413", body);
-        assertConformsToSchema("V3ProblemDetails", body);
+        assertConformsToSchema("ProblemDetails", body);
     }
 
     private JsonNode query(String method, String queryString, String body) throws Exception {

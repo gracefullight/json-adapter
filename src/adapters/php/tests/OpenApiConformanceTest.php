@@ -7,20 +7,20 @@ use PHPUnit\Framework\TestCase;
 use Symfony\Component\Yaml\Yaml;
 
 /**
- * Pins the adapter's real responses to docs/openapi-v3.yaml: read, paged
+ * Pins the adapter's real responses to docs/openapi.yaml: read, paged
  * read, write and the problem-details errors are validated against the
  * response schema the spec declares for their operation, so a change to
  * either side turns red here.
  */
-final class OpenApiV3ConformanceTest extends TestCase
+final class OpenApiConformanceTest extends TestCase
 {
     private string $dbFile;
 
     public static function setUpBeforeClass(): void
     {
         self::assertFileExists(
-            __DIR__ . '/../../../../docs/openapi-v3.yaml',
-            'the conformance suite reads docs/openapi-v3.yaml relative to src/adapters/php/tests',
+            __DIR__ . '/../../../../docs/openapi.yaml',
+            'the conformance suite reads docs/openapi.yaml relative to src/adapters/php/tests',
         );
     }
 
@@ -53,7 +53,7 @@ final class OpenApiV3ConformanceTest extends TestCase
 
         self::assertSame(200, $status);
         $this->assertConformsToOperation('get', 200, 'application/json', $body);
-        $this->assertConformsToSchema('V3ReadSuccess', $body);
+        $this->assertConformsToSchema('ReadSuccess', $body);
     }
 
     public function testPagedReadResponseConformsToTheSpec(): void
@@ -62,7 +62,7 @@ final class OpenApiV3ConformanceTest extends TestCase
 
         self::assertSame(200, $status);
         $this->assertConformsToOperation('get', 200, 'application/json', $body);
-        $this->assertConformsToSchema('V3PagedReadSuccess', $body);
+        $this->assertConformsToSchema('PagedReadSuccess', $body);
     }
 
     public function testWriteResponseConformsToTheSpec(): void
@@ -71,7 +71,7 @@ final class OpenApiV3ConformanceTest extends TestCase
 
         self::assertSame(200, $status);
         $this->assertConformsToOperation('post', 200, 'application/json', $body);
-        $this->assertConformsToSchema('V3WriteSuccess', $body);
+        $this->assertConformsToSchema('WriteSuccess', $body);
     }
 
     public function testBatchResponseConformsToTheSpec(): void
@@ -83,7 +83,7 @@ final class OpenApiV3ConformanceTest extends TestCase
 
         self::assertSame(200, $status);
         $this->assertConformsToOperation('post', 200, 'application/json', $body);
-        $this->assertConformsToSchema('V3BatchSuccess', $body);
+        $this->assertConformsToSchema('BatchSuccess', $body);
     }
 
     public function testBatchFailedErrorConformsToTheSpec(): void
@@ -95,7 +95,7 @@ final class OpenApiV3ConformanceTest extends TestCase
 
         self::assertSame(409, $status);
         $this->assertConformsToResponse('409', $body, 'post');
-        $this->assertConformsToSchema('V3ProblemDetails', $body);
+        $this->assertConformsToSchema('ProblemDetails', $body);
         self::assertSame(1, $body['step']);
     }
 
@@ -113,7 +113,7 @@ final class OpenApiV3ConformanceTest extends TestCase
 
         self::assertSame(400, $status);
         $this->assertConformsToResponse('400', $body);
-        $this->assertConformsToSchema('V3ProblemDetails', $body);
+        $this->assertConformsToSchema('ProblemDetails', $body);
     }
 
     public function testWrongMethodErrorConformsToTheSpec(): void
@@ -172,7 +172,7 @@ final class OpenApiV3ConformanceTest extends TestCase
             self::assertSame(201, $status);
             $schema = $this->resolvePointer('paths/~1upload/post/responses/201/content/application~1json/schema');
             $this->assertConformsTo($schema, $body, 'POST /upload 201 response');
-            $this->assertConformsToSchema('V3UploadSuccess', $body);
+            $this->assertConformsToSchema('UploadSuccess', $body);
         } finally {
             foreach (glob($dir . '/*') ?: [] as $stored) {
                 @unlink($stored);
@@ -237,7 +237,7 @@ final class OpenApiV3ConformanceTest extends TestCase
 
         self::assertTrue(
             $validator->isValid(),
-            $what . " does not conform to docs/openapi-v3.yaml:\n" . implode("\n", array_map(
+            $what . " does not conform to docs/openapi.yaml:\n" . implode("\n", array_map(
                 static fn (array $error): string => sprintf('- [%s] %s', $error['property'] ?: '/', $error['message']),
                 $validator->getErrors(),
             )),
@@ -265,7 +265,7 @@ final class OpenApiV3ConformanceTest extends TestCase
                 $node = $node[$segment];
                 continue;
             }
-            self::fail('docs/openapi-v3.yaml has no #/' . $pointer . ' for the conformance suite');
+            self::fail('docs/openapi.yaml has no #/' . $pointer . ' for the conformance suite');
         }
         return $node;
     }
@@ -274,7 +274,7 @@ final class OpenApiV3ConformanceTest extends TestCase
     {
         static $spec = null;
         if ($spec === null) {
-            $spec = Yaml::parseFile(__DIR__ . '/../../../../docs/openapi-v3.yaml');
+            $spec = Yaml::parseFile(__DIR__ . '/../../../../docs/openapi.yaml');
             self::assertIsArray($spec);
         }
         return $spec;

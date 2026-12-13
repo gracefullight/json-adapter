@@ -13,14 +13,13 @@
 
 - [설치](#설치)
 - [API](#api)
-- [2.x에서 옮기기](#2x에서-옮기기)
+- [옛 API에서 옮기기](#옛-api에서-옮기기)
 - [바로 쓰기](#바로-쓰기)
 - [요청이 향하는 경로](#요청이-향하는-경로)
 - [요청 규격](#요청-규격)
 - [백엔드 어댑터](#백엔드-어댑터)
 - [브라우저 지원](#브라우저-지원)
 - [저장소의 파일](#저장소의-파일)
-- [jQuery 버전에서 옮기기](#jquery-버전에서-옮기기)
 - [개발](#개발)
 
 ## 이건 뭐죠?
@@ -86,10 +85,10 @@ CDN 빌드도 같은 방식으로 동작하지만, 요청 경로는 스크립트
 
 ## API
 
-promise API는 backend 기본값인 protocol v3(`X-JA-Version: 3` 또는 헤더 없음)를
-말합니다. 모든 요청이 `X-JA-Version: 3`를 실으므로 업그레이드되지 않은 서버에서도
-동작합니다. 요청 규격은 [docs/backend-contract.md](docs/backend-contract.md)의
-Part B를 참고하세요.
+클라이언트는 모든 어댑터가 지금 제공하는 하나의 프로토콜을 말합니다.
+`X-JA-Version` 헤더가 없거나 `X-JA-Version: 3`이면 서빙되고, 모든 요청이
+`X-JA-Version: 3`을 싣습니다. 요청 규격은
+[docs/backend-contract.md](docs/backend-contract.md)의 Part B를 참고하세요.
 
 ``` js
 import * as db from '@gracefullight/json-adapter';
@@ -176,7 +175,7 @@ try {
 | `db.createIdempotencyKey()` | `options.idempotencyKey`용 새 난수 멱등 키(`crypto.randomUUID()`에 fallback 포함) |
 | `db.upload(file, { folder, type?, signal?, onProgress? })` | multipart 업로드 |
 | `db.where(column, op, value)` | filter 객체 하나를 만듭니다 |
-| `db.JsonAdapterError` | 모든 v3 호출의 rejection 타입 |
+| `db.JsonAdapterError` | 모든 호출의 rejection 타입 |
 
 페이징(`page`/`size`)은 `{ data, page }`로 resolve됩니다. 기본값에서는 `page`에
 `total`(쿼리와 필터에 맞는 전체 행 수)도 함께 오며, 페이지 행과 같은 트랜잭션에서 계산되어
@@ -198,7 +197,7 @@ snapshot 격리 수준; SQL Server 등 다른 데이터베이스에서는 기본
 전송 실패는 `status` `0`에 `network_error`, `timeout`, `aborted`, `bad_response`
 중 하나의 `code`를 사용합니다.
 
-모든 v3 응답은 `X-Request-Id` 헤더를 포함하고, 결과와 오류는 이를
+모든 응답은 `X-Request-Id` 헤더를 포함하고, 결과와 오류는 이를
 `requestId`로 노출합니다(일반 조회에서는 행 배열에 붙습니다). 어느 호출의
 옵션에든 `requestId`를 넘기면 자신의 값을 보낼 수 있습니다(1~64자,
 `A-Z a-z 0-9 . _ -`): 서버는 유효한 값을 응답 헤더와 해당 요청의 모든 서버
@@ -229,16 +228,16 @@ operation을 기준으로 키를 잡아야 합니다.
 
 ### 공용 쿼리 매니페스트와 타입이 정해진 조회
 
-둘 이상의 어댑터를 쓰거나(또는 어댑터를 옮기는 사이트가) 같은 v3 쿼리를
+둘 이상의 어댑터를 쓰거나(또는 어댑터를 옮기는 사이트가) 같은 쿼리를
 각 어댑터의 설정 문법으로 다시 쓸 필요는 없습니다. **쿼리 매니페스트**
-(계약 B.3.2)는 v3 정의만 담는 하나의 중립 JSON 파일입니다(`queries`:
+(계약 B.3.2)는 쿼리 정의만 담는 하나의 중립 JSON 파일입니다(`queries`:
 각 쿼리의 `kind`, `connection`, `sql`, `params`, `server_params`,
 `array_params`, `filters`, `keyset`, `timeout`).
 [docs/query-manifest.schema.json](docs/query-manifest.schema.json)의 JSON
 Schema로 검증합니다. 비밀 정보는 담지 않습니다. connection은 이름으로
 지정하고, connection string과 자격 증명, 업로드와 멱등 설정은 지금처럼
-각 어댑터의 설정에 둡니다. 어댑터마다 하나의 설정(PHP `v3.manifest`,
-.NET `V3.Manifest`, JSP `queryManifest`, Classic ASP `query_manifest`)으로
+각 어댑터의 설정에 둡니다. 어댑터마다 하나의 설정(PHP 최상위 `manifest`,
+.NET `JsonAdapter:Manifest`, JSP `queryManifest`, Classic ASP `query_manifest`)으로
 파일을 가리키면 그 어댑터가 쿼리를 거기서 불러옵니다. 인라인 쿼리는
 매니페스트와 함께 계속 동작합니다. 양쪽에 모두 선언된 이름은 설정 검사가
 보고하고 `500 server_error`로 답합니다. 매니페스트가 없거나 파싱할 수
@@ -283,9 +282,9 @@ const filter = typed.where('listUsers', 'age', 'gte', 18); // 선언된 컬럼�
 생성된 타입이 없으면 모든 동작과 타입은 오늘과 똑같습니다. 타입 클라이언트는
 같은 호출들에 대한 컴파일타임 관점일 뿐이며 런타임 동작은 바꾸지 않습니다.
 
-## 2.x에서 옮기기
+## 옛 API에서 옮기기
 
-2.x API는 다음 3.x 릴리스에서 제거되었습니다. `db.get`/`db.post`/`db.put`/`db.delete`,
+옛 클라이언트 API는 다음 릴리스에서 제거되었습니다. `db.get`/`db.post`/`db.put`/`db.delete`,
 `db.filter`, `db.promise`, `db.file.upload`, `db.fill`, `db.format.innerJoin`,
 `db.debug` 또는 `db.log`를 여전히 호출하는 페이지는 업그레이드 전에
 `db.query`/`db.mutate`/`db.upload`로 옮겨야 하고, 그렇지 않으면 3.3.0에 머물러야
@@ -338,19 +337,26 @@ try {
 
 모든 요청이 `X-JA-Version: 3`를 실습니다. 조회는 `body: true`를 넘기지 않는 한 GET
 쿼리 스트링으로 보내고, 넘기면 POST 본문으로 보냅니다. 쓰기와 배치 쓰기는 POST JSON
-본문을 보냅니다. 전체 규격은 [docs/backend-contract.md](docs/backend-contract.md)의
-Part B를 참고하세요.
+본문을 보냅니다. `X-JA-Version` 헤더가 없거나 `X-JA-Version: 3`이면 서빙되고, 그 외의
+값이 있으면 `400 bad_request`로 거부됩니다. 전체 규격은
+[docs/backend-contract.md](docs/backend-contract.md)의 Part B를 참고하세요.
 
 ## 백엔드 어댑터
 
-현재까지 지원하는 언어와 1.x부터 이어진 지원 수준:
-
 | Backend | 비고 |
 | --- | --- |
-| PHP (완벽한 호환) | 쿼리, filter, custom 쿼리, upload |
-| .NET (`src/adapters/cs/`) | 전체 지원: 쿼리, filter, custom 쿼리, upload |
+| PHP | 쿼리, filter, 페이징, 쓰기, upload |
+| .NET (`src/adapters/cs/`) | 쿼리, filter, 페이징, 쓰기, upload |
 | Classic ASP | 쿼리 호출과 filter |
 | JSP (`src/adapters/jsp/`) | Jakarta Servlet 6 / Java 21 어댑터: 쿼리, filter, 페이징, 쓰기, upload ([src/adapters/jsp/README.md](src/adapters/jsp/README.md) 참고) |
+
+서버 설정은 어댑터마다 하나의 모양을 가집니다.
+
+- **PHP** (`config.php`): 최상위의 `queries`, `manifest`, `query_timeout`.
+  연결은 `hosts.<name>` 아래에 둡니다 (`dsn`, `user`, `password`, 선택적 연결별 `idempotency_table`).
+- **.NET** (`JsonAdapter` 섹션): `Connections`, `Queries`, `Manifest`, `QueryTimeout`이 `JsonAdapter` 바로 아래에 있습니다.
+- **JSP**: 허용 목록은 `hosts.<name>.queries`, `queryManifest`와 `queryTimeout`은 최상위입니다.
+- **Classic ASP**: `cfg("queries")`(`JaV3QueryDef` 항목), `cfg("connections")`, 최상위 `query_manifest` / `query_timeout`.
 
 PHP와 .NET 어댑터는 이 저장소에 포함되어 있습니다. 요청 규격과 모든 어댑터가 따르는
 보안 규칙은 [docs/backend-contract.md](docs/backend-contract.md)에서, PHP 어댑터
@@ -364,8 +370,7 @@ PHP와 .NET 어댑터는 이 저장소에 포함되어 있습니다. 요청 규�
 ## 브라우저 지원
 
 `fetch`와 native `Promise`를 갖춘 브라우저: 현재 Chrome, Edge, Firefox, Safari와
-그 webview. Internet Explorer 11은 지원하지 않습니다 — 아래 설명된 legacy 빌드를
-쓰세요.
+그 webview. Internet Explorer 11은 지원하지 않습니다.
 
 패키지는 브라우저에서 동작합니다. 이 저장소를 작업할 때만 Node.js 26(mise로
 설치)이 필요합니다([개발](#개발)).
@@ -378,7 +383,6 @@ PHP와 .NET 어댑터는 이 저장소에 포함되어 있습니다. 요청 규�
 | `dist/json-adapter.mjs` | ESM 빌드, `npm run build`가 생성 |
 | `dist/json-adapter.js` | IIFE 빌드(전역 `db`), `npm run build`가 생성 |
 | `dist/types/index.d.ts` | public API에 대한 TypeScript declarations (IIFE 빌드가 만드는 전역 `db` 포함) |
-| `json_adapter.js` | **legacy JsonAdapter 1.2**, jQuery 기반 빌드. jQuery를 유지해야 하는 페이지용으로 남겨 뒀습니다 (1.x 이후 lint 수준 편집만 적용) |
 | `test/` | vitest 스위트 (`npm test`) |
 | `src/adapters/php/` | PHP backend adapter (`json_adapter.php`, `upload.php`, 테스트) |
 | `src/adapters/asp/` | IIS용 Classic ASP (VBScript) 백엔드 어댑터 (**미검증**: 이 저장소에는 Classic ASP 자동 CI/런타임 테스트가 없으므로 `src/adapters/asp/README.md` 참고) |
@@ -390,17 +394,7 @@ PHP와 .NET 어댑터는 이 저장소에 포함되어 있습니다. 요청 규�
 | `docs/openapi.yaml` | 백엔드 어댑터 API의 OpenAPI 3.1 문서, 모든 어댑터가 공유 |
 | `CHANGELOG.md` | 릴리스 노트 |
 
-npm 패키지에는 `dist/`, legacy `json_adapter.js`, `README.md`,
-`README.ko.md`, `CHANGELOG.md`가 포함됩니다.
-
-## jQuery 버전에서 옮기기
-
-legacy jQuery 빌드는 `json_adapter.js`(1.2)로, jQuery를 아직 제거할 수 없는
-페이지를 위해 저장소에 남아 있습니다. npm entry point가 서빙하는 파일은 아닙니다.
-현재 클라이언트는 jQuery가 필요 없습니다. `dist/json-adapter.js`(IIFE 빌드)를 로드하거나
-`@gracefullight/json-adapter`를 import하고 `db.configure({ endpoint })`를 호출한 뒤
-promise API(`db.query`, `db.mutate`, `db.upload`)를 쓰세요. 옛 2.x 함수들과의
-호출별 대응은 [2.x에서 옮기기](#2x에서-옮기기)를 참고하세요. IE11은 지원하지 않습니다.
+npm 패키지에는 `dist/`, `README.md`, `README.ko.md`, `CHANGELOG.md`가 포함됩니다.
 
 ## 개발
 

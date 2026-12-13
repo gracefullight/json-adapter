@@ -1,6 +1,6 @@
 {
   "name": "134-request-id-upload",
-  "description": "A v3 upload response carries X-Request-Id echoing a valid client id (contract B.8).",
+  "description": "An upload response carries X-Request-Id echoing a valid client id (contract B.8).",
   "state": "seed",
   "request": {
     "method": "POST",

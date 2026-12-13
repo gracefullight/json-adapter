@@ -1,0 +1,30 @@
+{
+  "name": "86-upload-version-2",
+  "description": "X-JA-Version: 2 on the upload endpoint is refused with 400 bad_request before anything runs (contract B.1), the same expectation shape as case 87.",
+  "state": "seed",
+  "request": {
+    "method": "POST",
+    "headers": {
+      "X-JA-Version": "2"
+    },
+    "upload": {
+      "fields": {
+        "folder": "doc"
+      },
+      "file": {
+        "name": "notes.txt",
+        "content_type": "text/plain",
+        "bytes_base64": "aGVsbG8gd29ybGQK"
+      }
+    }
+  },
+  "expect": {
+    "status": 400,
+    "body": {
+      "type": "about:blank",
+      "title": "Bad request",
+      "status": 400,
+      "code": "bad_request"
+    }
+  }
+}
