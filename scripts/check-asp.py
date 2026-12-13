@@ -1256,17 +1256,22 @@ for needed in ("ja_db_exec.asp", "ja_db_engine.asp"):
 #    windows-1252 string-form round trip surfaced the charset's
 #    undefined bytes (0x81/8D/8F/90/9D) however the local decoder maps
 #    them, which corrupts uploads on stacks that map them to the
-#    replacement character. The multipart parser keeps the string form
-#    only to find positions (one char == one byte in a single-byte
-#    charset) and slices part content out of one binary ADODB.Stream
-#    by byte offset: files via CopyTo into a second binary stream,
-#    text fields decoded utf-8 from their slice. Byte inspection
-#    (MIME sniffing) reads single bytes with AscB(MidB(head, i, 1)) /
-#    LenB over a prefix sliced ONCE before the loop — MidB(bytes, i, 1)
-#    inside the loop re-converts the whole upload on every iteration
-#    (up to 16 and 512 full copies per request; seconds of CPU on a
-#    few-MB file, measured on IIS). Array element reads still throw
-#    Err 13, MidB/AscB do not.
+#    replacement character. The multipart parser finds boundary and
+#    header positions with InStrB over byte needles built by
+#    JaTextToBytes, converts only each part's small header block to
+#    text (JaStreamSliceHeaderText, windows-1252), and slices part
+#    content out of one binary ADODB.Stream by byte offset: files via
+#    CopyTo into a second binary stream, text fields decoded utf-8
+#    from their slice. JaLooksLikeCsv likewise searches bytes with
+#    InStrB instead of converting the whole upload to text. Converting
+#    the whole body to find positions cost seconds on a few-MB upload
+#    (measured on IIS: 16 MiB took ~57 s end to end before, ~1.3 s
+#    after). Byte inspection (MIME sniffing) reads single bytes with
+#    AscB(MidB(head, i, 1)) / LenB over a prefix sliced ONCE before the
+#    loop — MidB(bytes, i, 1) inside the loop re-converts the whole
+#    upload on every iteration (up to 16 and 512 full copies per
+#    request). Array element reads still throw Err 13, MidB/AscB do
+#    not.
 helpers_path = os.path.join(ROOT, "inc", "ja_upload_helpers.asp")
 helpers_text = read_text(helpers_path)
 if "JaByteValueFrom1252Char" in helpers_text:
@@ -1292,11 +1297,27 @@ for banned in ("JaIso8859ToBytes", "JaIso8859ToUtf8String"):
         BAD.append(multipart_path + ": " + banned + " is gone; file and text content come from a binary CopyTo slice, never a text round trip")
 check(multipart_path, "Function JaStreamSliceBytes", "binary slicing of file content by byte offset")
 check(multipart_path, "Function JaStreamSliceText", "binary slicing of text-field content by byte offset")
+check(multipart_path, "Function JaStreamSliceHeaderText", "header-only text conversion (small windows, never the whole body)")
+check(multipart_path, "Function JaTextToBytes", "byte-needle builder for InStrB searches")
+check(multipart_path, "InStrB(1, bodyBytes, delimBytes, vbBinaryCompare)", "boundary search in bytes, not through a whole-body string")
 check(multipart_path, "bodyStream.CopyTo", "CopyTo slices from the one binary body stream")
 if 'Charset = "iso-8859-1"' in multipart_text:
-    BAD.append(multipart_path + ": the position string form must stay the single-byte windows-1252 read (iso-8859-1 resurrects the round-trip assumption)")
-if multipart_text.count('Charset = "windows-1252"') < 1:
-    BAD.append(multipart_path + ": JaBytesToIso8859 (the position string form) must read windows-1252")
+    BAD.append(multipart_path + ": the header conversion must stay the single-byte windows-1252 read (iso-8859-1 resurrects the round-trip assumption)")
+# The whole-body conversion must never return: no JaBytesToIso8859, and
+# the parser body must not ReadText the requested body variable.
+if "JaBytesToIso8859" in multipart_text:
+    BAD.append(multipart_path + ": JaBytesToIso8859 is gone; positions come from InStrB over the byte array and only headers are converted to text")
+parse_match = re.search(r"Function JaParseMultipart\(bodyBytes, boundary\).*?End Function", multipart_text, re.S)
+if not parse_match:
+    BAD.append(multipart_path + ": JaParseMultipart not found")
+elif "ReadText" in parse_match.group(0):
+    BAD.append(multipart_path + ": JaParseMultipart must not ReadText the body (convert only the small header windows)")
+# JaLooksLikeCsv must search bytes, never convert the whole upload.
+csv_match = re.search(r"Function JaLooksLikeCsv\(bytes\).*?End Function", helpers_text, re.S)
+if not csv_match:
+    BAD.append(helpers_path + ": JaLooksLikeCsv not found")
+elif "ReadText" in csv_match.group(0):
+    BAD.append(helpers_path + ": JaLooksLikeCsv must search bytes with InStrB, never ReadText the whole upload")
 # 10. Manifest mtime equality must never live in an If condition under
 #     Resume Next (an error there runs the Then branch and a manifest
 #     that appeared later is never picked up). JaManifestMtimesEqual
