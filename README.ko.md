@@ -284,7 +284,7 @@ const filter = typed.where('listUsers', 'age', 'gte', 18); // 선언된 컬럼�
 
 ## 옛 API에서 옮기기
 
-옛 클라이언트 API는 다음 릴리스에서 제거되었습니다. `db.get`/`db.post`/`db.put`/`db.delete`,
+옛 클라이언트 API는 3.4.0에서 제거되었습니다. `db.get`/`db.post`/`db.put`/`db.delete`,
 `db.filter`, `db.promise`, `db.file.upload`, `db.fill`, `db.format.innerJoin`,
 `db.debug` 또는 `db.log`를 여전히 호출하는 페이지는 업그레이드 전에
 `db.query`/`db.mutate`/`db.upload`로 옮겨야 하고, 그렇지 않으면 3.3.0에 머물러야

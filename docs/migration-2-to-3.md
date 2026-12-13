@@ -1,11 +1,11 @@
-> The 2.x API was removed in the next 3.x release. Pages that still need it
+> The 2.x API was removed in 3.4.0. Pages that still need it
 > stay on 3.3.0.
 
 # Migrating from JsonAdapter 2.x
 
-The 2.x client API and the v2 server protocol are removed in the next 3.x
-release. Deployments which still need them stay on 3.3.0. Per-adapter upgrade
-notes are in [CHANGELOG.md](../CHANGELOG.md) under "Unreleased".
+The 2.x client API and the v2 server protocol are removed in 3.4.0.
+Deployments which still need them stay on 3.3.0. Per-adapter upgrade
+notes are in [CHANGELOG.md](../CHANGELOG.md) under "3.4.0".
 
 A request without an `X-JA-Version` header, or with `X-JA-Version: 3`, is
 served; any other present value, including `2`, is refused with

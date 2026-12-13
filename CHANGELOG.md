@@ -1,6 +1,16 @@
 # Changelog
 
-## Unreleased
+## 3.4.0
+
+### Upgrading from 3.3.0
+
+* Client: pages that call `get`/`post`/`put`/`delete`, `promise`, `file`, `fill`, `filter`, `format`, `debug` or `log` must move to `query`/`mutate`/`upload`; see the client entry under Removed below.
+* PHP: move the `v3` block's `queries`/`manifest`/`query_timeout` to the top level and delete `default_host` and the per-host 2.x query definitions; see the PHP upgrade note under Changed below.
+* .NET: delete the `"V3"` wrapper and lift `Connections`/`Queries`/`Manifest`/`QueryTimeout` to the top level of `JsonAdapter`, and delete `DefaultHost` and `Hosts`; see the .NET upgrade note under Changed below.
+* JSP: move the query definitions to the top-level form under `hosts.<name>.queries` (drop the separate block and the legacy `write`/`custom` flags, rename `v3GetUser` to `getUser`); see the JSP upgrade note under Changed below.
+* Classic ASP: move every entry of the nested block to the top level of `JaConfig`, rename the separate queries dictionary to `queries`, delete `hosts`/`default_host`, and replace `JaV3*` helper calls with their unmarked names; see the Classic ASP upgrade note under Changed below.
+
+Sites that still need the 2.x client API or the v2 protocol stay on 3.3.0.
 
 ### Removed
 
