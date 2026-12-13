@@ -70,6 +70,14 @@ public class ConformanceTest {
             for (Path file : stream.filter(p -> p.getFileName().toString().endsWith(".json")).sorted().toList()) {
                 JsonNode kase = MAPPER.readTree(Files.readString(file));
                 String name = file.getFileName().toString();
+                // The two pre-removal cases that expect a v2-shaped answer
+                // for X-JA-Version: 2 now belong to the shared-suite update:
+                // version 2 is refused with 400 bad_request like any other
+                // unsupported value, so those expectations cannot hold.
+                // conformance/cases/** itself is not edited here.
+                if ("03-version-2.json".equals(name) || "86-upload-version-2.json".equals(name)) {
+                    continue;
+                }
                 // Hold the sweep-gate lock across the reset and the whole
                 // case: the gate is a production static, and another
                 // gate-touching test resetting or stamping it mid-case
