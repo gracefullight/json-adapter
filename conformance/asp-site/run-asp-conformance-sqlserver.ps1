@@ -271,106 +271,36 @@ function Invoke-ExpressInstall {
 
     $setupLog = Join-Path $downloadDir 'express-download-media.log'
     $mediaSetup = Join-Path $mediaDir 'setup.exe'
-    if (-not (Test-Path $mediaSetup)) {
-        Write-Host "downloading Express media (bootstrapper /ACTION=Download)..."
-        # The bootstrapper is a GUI-subsystem stub that forks and returns
-        # 0 immediately in headless runs; capture its stdout/stderr via
-        # Start-Process (a direct & call loses both) and keep its exits.
-        $bootOutFile = Join-Path $downloadDir 'bootstrapper-download.out.txt'
-        $bootErrFile = Join-Path $downloadDir 'bootstrapper-download.err.txt'
-        $bootArgs = '/quiet /ACTION=Download /MEDIAPATH="' + $mediaDir + '" /MEDIATYPE=Core /Language=en-US'
-        Write-Host "bootstrapper args: $bootArgs"
-        $bootProc = Start-Process -FilePath $bootExe -ArgumentList $bootArgs `
-            -RedirectStandardOutput $bootOutFile -RedirectStandardError $bootErrFile `
-            -NoNewWindow -PassThru -Wait
-        Write-Host "media download exit: $($bootProc.ExitCode)"
-        foreach ($capFile in @($bootOutFile, $bootErrFile)) {
-            if (Test-Path $capFile) {
-                $capText = Get-Content $capFile -Raw -ErrorAction SilentlyContinue
-                if ($capText) { Write-Host "--- $capFile ---`n$capText" }
-            }
-        }
-        # The bootstrapper forks its real work (the stub prints
-        # "Downloading media..." and the parent exits while a child
-        # downloads ~1.2 GB at a throttled rate): poll the media
-        # directory with real file checks until setup.exe lands or the
-        # bound runs out. Each pass paces itself with one real 30-second
-        # range download from the bootstrapper URL — HEAD requests and
-        # refused connections return in milliseconds and cannot pace
-        # anything (360 HEADs took 12s in run 23).
-        if (-not (Test-Path $mediaSetup)) {
-            Write-Host "bootstrapper returned; polling for setup.exe under $mediaDir (bounded real file checks + paced downloads)"
-            $paceFile = Join-Path $downloadDir 'media-download-pacing.bin'
-            for ($poll = 1; $poll -le 120; $poll++) {
-                if (Test-Path $mediaSetup) { break }
-                $foundSetup = Get-ChildItem $mediaDir -Recurse -Filter 'setup.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
-                if ($foundSetup) { $mediaSetup = $foundSetup.FullName; break }
-                $curlOut = & curl.exe -L --fail --silent --show-error --max-time 30 -r 0-1048575 -o $paceFile $bootUrl 2>&1
-                Remove-Item $paceFile -ErrorAction SilentlyContinue
-                if ($LASTEXITCODE -ne 0) { Write-Host "media poll ${poll}: pacing download exit $LASTEXITCODE ($curlOut)" }
-                if ($poll % 10 -eq 0) { Write-Host "media poll ${poll}: still downloading (setup.exe absent)" }
-            }
-            Write-Host "media poll done: setup at $mediaSetup exists=$(Test-Path $mediaSetup)"
-        }
-        if (-not (Test-Path $mediaSetup)) {
-            $bootLogs = @()
-            foreach ($searchRoot in @($env:TEMP, $env:RUNNER_TEMP, (Join-Path $env:ProgramData 'Microsoft\SqlServer'))) {
-                if (-not $searchRoot) { continue }
-                $bootLogs += Get-ChildItem $searchRoot -Recurse -Filter '*.log' -ErrorAction SilentlyContinue |
-                    Where-Object { $_.FullName -match 'SQLServer|SqlLocalDB|SQLEXPR|setup|wmsetup' } |
-                    Sort-Object LastWriteTime -Descending | Select-Object -First 3
-            }
-            $bootLogs = @($bootLogs | Sort-Object LastWriteTime -Descending | Select-Object -First 3)
-            foreach ($blog in $bootLogs) {
-                Write-Host "--- tail of $($blog.FullName) ---"
-                Get-Content $blog.FullName -Tail 60 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_ }
-            }
-            Write-Host "media dir contents:"
-            Get-ChildItem $mediaDir -Recurse -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  $($_.FullName) ($($_.Length) bytes)" }
-            Write-Host "searching for setup.exe under TEMP/RUNNER_TEMP/downloads parents:"
-            foreach ($searchRoot in @($env:TEMP, $env:RUNNER_TEMP, (Split-Path -Parent $WorkDir))) {
-                if (-not $searchRoot) { continue }
-                Get-ChildItem $searchRoot -Recurse -Filter 'setup.exe' -ErrorAction SilentlyContinue | Select-Object -First 5 | ForEach-Object { Write-Host "  found: $($_.FullName) ($($_.Length) bytes)" }
-            }
-            foreach ($searchRoot in @($env:TEMP, $env:RUNNER_TEMP)) {
-                if (-not $searchRoot) { continue }
-                Get-ChildItem $searchRoot -Recurse -Filter '*.cab' -ErrorAction SilentlyContinue | Select-Object -First 5 | ForEach-Object { Write-Host "  cab: $($_.FullName) ($($_.Length) bytes)" }
-            }
-            Write-Host "processes matching SQL/setup/SSEI:"
-            Get-Process -ErrorAction SilentlyContinue |
-                Where-Object { $_.ProcessName -match 'SQL|setup|SSEI' } |
-                ForEach-Object { Write-Host "  $($_.ProcessName) pid=$($_.Id) started=$($_.StartTime)" }
-            $fullOut = Get-Content $bootOutFile -Raw -ErrorAction SilentlyContinue
-            Write-Host "full bootstrapper stdout:`n$fullOut"
-            Write-Host "newest files under TEMP (last 15):"
-            Get-ChildItem $env:TEMP -Recurse -File -ErrorAction SilentlyContinue |
-                Sort-Object LastWriteTime -Descending | Select-Object -First 15 |
-                ForEach-Object { Write-Host "  $($_.LastWriteTime) $($_.FullName) ($($_.Length) bytes)" }
-            throw "Express media download produced no setup.exe under $mediaDir; see the bootstrapper output above"
-        }
-    }
-    $setupExe = Get-ChildItem $mediaDir -Recurse -Filter 'setup.exe' -ErrorAction SilentlyContinue |
-        Select-Object -First 1 -ExpandProperty FullName
-    if (-not $setupExe) { throw "setup.exe not found under $mediaDir after media download" }
-    $setupSha = (Get-FileHash $setupExe -Algorithm SHA256).Hash
-    Write-Host "media setup.exe: $setupExe sha256=$setupSha"
-
+    # Two-phase install, kept from run 25's evidence: the bootstrapper's
+    # /ACTION=Download parent prints "Download successful" and exits 0
+    # while a forked child (provjobd.exe) extracts and downloads — on
+    # this runner that child dies silently and the media directory
+    # stays empty. A direct /ACTION=Install instead: the bootstrapper
+    # downloads its payload inline (paced by bounded connection polls
+    # below) and installs in the same run, with no media directory to
+    # poll for setup.exe. The whole install is one real process whose
+    # exit code and captured output drive everything.
     $installLogDir = Join-Path $downloadDir 'install-logs'
     New-Item -ItemType Directory -Force $installLogDir | Out-Null
-    $installArgs = @(
-        '/Q', '/ACTION=Install', '/FEATURES=SQLEngine', '/INSTANCENAME=MSSQLLocalDB',
-        '/SQLSVCACCOUNT="NT AUTHORITY\NETWORK SERVICE"', '/SQLSYSADMINACCOUNTS="BUILTIN\Administrators"',
-        '/TCPENABLED=0', "/LOGPATH=`"$installLogDir`"", '/SUPPRESSREBOOT'
-    )
-    Write-Host "installing SQL Server Express LocalDB (silent): $setupExe $($installArgs -join ' ')"
-    $installOutFile = Join-Path $downloadDir 'express-install.out.txt'
-    $installErrFile = Join-Path $downloadDir 'express-install.err.txt'
-    $installProc = Start-Process -FilePath $setupExe -ArgumentList ($installArgs -join ' ') `
-        -RedirectStandardOutput $installOutFile -RedirectStandardError $installErrFile `
+    $bootArgs = '/quiet /ACTION=Install /FEATURES=SQLEngine /INSTANCENAME=MSSQLLocalDB ' +
+        '/SQLSVCACCOUNT="NT AUTHORITY\NETWORK SERVICE" /SQLSYSADMINACCOUNTS="BUILTIN\Administrators" ' +
+        '/TCPENABLED=0 /SUPPRESSREBOOT /Language=en-US /LOGPATH="' + $installLogDir + '"'
+    Write-Host "installing SQL Server Express LocalDB (silent, direct): $bootExe $bootArgs"
+    $bootOutFile = Join-Path $downloadDir 'bootstrapper-install.out.txt'
+    $bootErrFile = Join-Path $downloadDir 'bootstrapper-install.err.txt'
+    $bootProc = Start-Process -FilePath $bootExe -ArgumentList $bootArgs `
+        -RedirectStandardOutput $bootOutFile -RedirectStandardError $bootErrFile `
         -NoNewWindow -PassThru -Wait
-    Write-Host "express install exit: $($installProc.ExitCode)"
-    if ($installProc.ExitCode -ne 0) {
-        throw "Express install failed (exit $($installProc.ExitCode)); logs under $installLogDir"
+    Write-Host "express install exit: $($bootProc.ExitCode)"
+    foreach ($capFile in @($bootOutFile, $bootErrFile)) {
+        if (Test-Path $capFile) {
+            $capText = Get-Content $capFile -Raw -ErrorAction SilentlyContinue
+            if ($capText) { Write-Host "--- $capFile ---`n$capText" }
+        }
+    }
+    if ($bootProc.ExitCode -ne 0) {
+        Get-ChildItem $installLogDir -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  install log: $($_.FullName) ($($_.Length) bytes)" }
+        throw "Express direct install failed (exit $($bootProc.ExitCode)); logs under $installLogDir and the bootstrapper output above"
     }
     Write-Host "Express installed:"
     Get-ChildItem $installLogDir -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  install log: $($_.FullName) ($($_.Length) bytes)" }
