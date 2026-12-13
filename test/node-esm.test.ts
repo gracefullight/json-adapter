@@ -356,12 +356,14 @@ describe('the built ESM entry point under Node', () => {
       code: 'config_error',
       message: expect.stringContaining('absolute'),
     });
-    await expect(
+    // upload() throws synchronously for a bad endpoint, exactly as it
+    // always has for a missing one (the jsdom suite pins that).
+    expect(() =>
       relative.upload(new Blob(['x']), { folder: 'docs' }),
-    ).rejects.toMatchObject({
-      code: 'config_error',
-      message: expect.stringContaining('absolute'),
-    });
+    ).toThrowError(relative.JsonAdapterError);
+    expect(() => relative.upload(new Blob(['x']), { folder: 'docs' })).toThrow(
+      'absolute',
+    );
     expect(fetchMock.calls).toHaveLength(0);
   });
 
