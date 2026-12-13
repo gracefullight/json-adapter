@@ -1434,6 +1434,21 @@ public class ServletTest {
     }
 
     @Test
+    void uploadWithVersionTwoIs400Problem() throws Exception {
+        uploadServlet.initForTestAuthorizer(config, (ctx, req) -> AuthResult.ALLOW);
+        FakeServletSupport.FakeRequest req = new FakeServletSupport.FakeRequest("POST", null, null)
+                .header("X-JA-Version", "2");
+        req.param("folder", "doc");
+        req.param("type", "document");
+        req.part("file", new FakeServletSupport.FakePart("notes.txt", "hello".getBytes(), "text/plain"));
+        FakeServletSupport.FakeResponse resp = new FakeServletSupport.FakeResponse();
+        uploadServlet.doPost(req, resp);
+        assertEquals(400, resp.getStatus());
+        assertEquals("application/problem+json; charset=utf-8", resp.getContentType());
+        assertProblem(MAPPER.readTree(resp.body()), 400, "bad_request");
+    }
+
+    @Test
     void uploadWithoutHookIs403() throws Exception {
         FakeServletSupport.FakeResponse resp = upload("doc", "notes.txt", "hello".getBytes(), "text/plain", null);
         assertEquals(403, resp.getStatus());
