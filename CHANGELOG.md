@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.5.0](https://github.com/gracefullight/json-adapter/compare/v3.4.0...v3.5.0) (2026-12-13)
+
+
+### Performance Improvements
+
+* **asp:** find multipart boundaries without converting the whole upload ([#61](https://github.com/gracefullight/json-adapter/issues/61)) ([509d12b](https://github.com/gracefullight/json-adapter/commit/509d12b963c286d3335b8e4aadd9f576f57fafb4))
+
 ## 3.4.0
 
 ### Upgrading from 3.3.0
