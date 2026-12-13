@@ -403,16 +403,17 @@ try {
     }
     $configText = $configText -replace 'cfg\.Add "log", ""', ('cfg.Add "log", ' + (ConvertTo-AspString $adapterLog))
     if ($SqlServer) {
-        # The real-time-limit probe (contract B.3.1): a recursive CTE that
+        # The real-time-limit probe (contract B.3.1): a WAITFOR DELAY that
         # runs far longer than its 1-second limit, declared inline in this
         # deployed config only — never in the shared manifest, so the
         # SQLite run and the other adapters never see it. The SQL Server
-        # wrapper (run-asp-conformance-sqlserver.ps1) drives it after the
-        # suite and asserts the 504 timeout problem. The probe query name
-        # cannot collide with a manifest name (the duplicate rule would
-        # answer 500), and the wrapper asserts 504 specifically, so a
-        # probe that silently failed to load cannot pass as a timeout.
-        $probeDef = '    queries.Add "jaSlowProbe", JaQueryTimeout(JaQueryDef("read", "main", "WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < 100000) SELECT n FROM c", Array(), Empty), 1)'
+        # wrapper (run-asp-conformance-sqlserver.ps1) drives it while the
+        # suite script holds IIS up and asserts the 504 timeout problem.
+        # The probe query name cannot collide with a manifest name (the
+        # duplicate rule would answer 500), and the wrapper asserts 504
+        # specifically, so a probe that silently failed to load cannot
+        # pass as a timeout.
+        $probeDef = '    queries.Add "jaSlowProbe", JaQueryTimeout(JaQueryDef("read", "main", "WAITFOR DELAY ''00:00:30''; SELECT 1 AS n", Array(), Empty), 1)'
         $anchor = '    cfg.Add "queries", queries'
         if (-not $configText.Contains($anchor)) { throw "generated config has no queries anchor to extend with jaSlowProbe" }
         $configText = $configText.Replace($anchor, $probeDef + "`r`n" + $anchor)

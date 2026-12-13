@@ -280,9 +280,18 @@ try {
             $resp = $_.Exception.Response
             if ($resp) {
                 $status = [int]$resp.StatusCode
-                $reader = New-Object System.IO.StreamReader($resp.GetResponseStream())
-                $body = $reader.ReadToEnd()
-                $reader.Close()
+                # PS 5.1's HttpWebResponse error stream: read via the
+                # response's GetResponseStream only when it yields bytes;
+                # a 504 problem body arrives on the error stream.
+                try {
+                    $stream = $resp.GetResponseStream()
+                    $reader = New-Object System.IO.StreamReader($stream)
+                    $body = $reader.ReadToEnd()
+                    $reader.Close()
+                } catch { $body = '' }
+                if (-not $body) {
+                    try { $body = [string]$_.ErrorDetails.Message } catch { $body = '' }
+                }
             } else {
                 $lastProbe = "poll ${poll}: no HTTP answer ($($_.Exception.Message))"
                 continue
