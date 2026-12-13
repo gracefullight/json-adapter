@@ -292,26 +292,22 @@ function Invoke-ExpressInstall {
         }
         # The bootstrapper forks its real work (the stub prints
         # "Downloading media..." and the parent exits while a child
-        # downloads ~1.2 GB): poll the media directory with real file
-        # checks until setup.exe lands or the bound runs out. Each pass
-        # also makes one real connection attempt (its own 10s timeout),
-        # which both paces the poll with real work and covers the case
-        # where the child finished before setup.exe extraction.
+        # downloads ~1.2 GB at a throttled rate): poll the media
+        # directory with real file checks until setup.exe lands or the
+        # bound runs out. Each pass also makes one real HTTP request
+        # (its own 10s timeout) to the bootstrapper URL, which paces
+        # the poll with real work — connection attempts to a missing
+        # LocalDB return instantly and cannot pace anything.
         if (-not (Test-Path $mediaSetup)) {
-            Write-Host "bootstrapper returned; polling for setup.exe under $mediaDir (bounded real file checks + connection attempts)"
-            for ($poll = 1; $poll -le 60; $poll++) {
+            Write-Host "bootstrapper returned; polling for setup.exe under $mediaDir (bounded real file checks + HTTP requests)"
+            for ($poll = 1; $poll -le 360; $poll++) {
                 if (Test-Path $mediaSetup) { break }
                 $foundSetup = Get-ChildItem $mediaDir -Recurse -Filter 'setup.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
                 if ($foundSetup) { $mediaSetup = $foundSetup.FullName; break }
                 try {
-                    $pollConn = New-Object System.Data.OleDb.OleDbConnection("Provider=SQLOLEDB;Data Source=(localdb)\$InstanceName;Initial Catalog=master;Integrated Security=SSPI;Connect Timeout=5;")
-                    $pollConn.Open()
-                    $pollConn.Close()
-                    Write-Host "media poll ${poll}: LocalDB answering"
-                    break
-                } catch {
-                    if ($poll % 10 -eq 0) { Write-Host "media poll ${poll}: still downloading (setup.exe absent)" }
-                }
+                    $null = Invoke-WebRequest -Uri $bootUrl -Method Head -UseBasicParsing -TimeoutSec 10 -ErrorAction Stop
+                } catch { }
+                if ($poll % 30 -eq 0) { Write-Host "media poll ${poll}: still downloading (setup.exe absent)" }
             }
             Write-Host "media poll done: setup at $mediaSetup exists=$(Test-Path $mediaSetup)"
         }
