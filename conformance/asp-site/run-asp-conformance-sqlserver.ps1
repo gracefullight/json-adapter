@@ -244,69 +244,71 @@ function Test-EnginePresent {
 
 function Invoke-ExpressInstall {
     param([string]$WorkDir)
-    # The pinned, checksummed SQL Server 2022 Express bootstrapper
-    # (SQL2022-SSEI-Expr.exe 16.2607.0.1, Microsoft Download Center id
-    # 108838, SHA-256 below, verified before it runs): download media,
-    # then a silent per-user LocalDB-only install. This is the fallback
-    # for runners whose image carries SqlLocalDB.exe without an engine;
-    # the install is per-user (no administrator rights), registers the
-    # engine keys, and needs no reboot.
-    $bootUrl = 'https://download.microsoft.com/download/29654887-7cde-4397-bba3-d7f087970845/SQL2022-SSEI-Expr.exe'
-    $bootSha = 'E2B8E8AAD30D8B1A1922C6C0976C806F0A2E08D04B2DE100A9D70B9F94750BB1'
+    # The pinned, checksummed full SQL Server 2022 Express installer
+    # (SQLEXPR_x64_ENU.exe, the media the SSEI bootstrapper downloads;
+    # direct URL and SHA-256 below, verified before it runs): download
+    # once, extract with /x, then a silent per-user LocalDB installation
+    # via the extracted setup.exe, which accepts the full switch set
+    # the SSEI bootstrapper rejected (run 27). This is the fallback for
+    # runners whose image carries LocalDB binaries without registry
+    # keys; the install is per-user (no administrator rights),
+    # registers the engine keys, and needs no reboot.
+    $bootUrl = 'https://download.microsoft.com/download/3/8/d/38de7036-2433-4207-8eae-06e247e17b25/SQLEXPR_x64_ENU.exe'
+    $bootSha = '2E61C8BBDE6021F9026C54AD9DB4BBB1227E68761D4C00A6A50A2C70FE7AFE05'
     $downloadDir = Join-Path $WorkDir 'downloads'
-    $mediaDir = Join-Path $downloadDir 'SQLEXPR'
-    New-Item -ItemType Directory -Force $downloadDir, $mediaDir | Out-Null
-    $bootExe = Join-Path $downloadDir 'SQL2022-SSEI-Expr.exe'
+    New-Item -ItemType Directory -Force $downloadDir | Out-Null
+    $bootExe = Join-Path $downloadDir 'SQLEXPR_x64_ENU.exe'
     if ((Test-Path $bootExe) -and ((Get-FileHash $bootExe -Algorithm SHA256).Hash -eq $bootSha)) {
-        Write-Host "reusing verified SQL2022-SSEI-Expr.exe"
+        Write-Host "reusing verified SQLEXPR_x64_ENU.exe"
     } else {
         & curl.exe -L --fail --silent --show-error -o $bootExe $bootUrl
-        if ($LASTEXITCODE -ne 0) { throw "bootstrapper download failed: $bootUrl" }
+        if ($LASTEXITCODE -ne 0) { throw "SQLEXPR download failed: $bootUrl" }
         $actual = (Get-FileHash $bootExe -Algorithm SHA256).Hash
         if ($actual -ne $bootSha) {
             throw "SHA-256 mismatch for $bootUrl : expected $bootSha, got $actual (refusing to run it)"
         }
-        Write-Host "downloaded and verified SQL2022-SSEI-Expr.exe sha256=$actual"
+        Write-Host "downloaded and verified SQLEXPR_x64_ENU.exe sha256=$actual"
     }
 
-    $setupLog = Join-Path $downloadDir 'express-download-media.log'
-    $mediaSetup = Join-Path $mediaDir 'setup.exe'
-    # Two-phase install, kept from run 25's evidence: the bootstrapper's
-    # /ACTION=Download parent prints "Download successful" and exits 0
-    # while a forked child (provjobd.exe) extracts and downloads — on
-    # this runner that child dies silently and the media directory
-    # stays empty. A direct /ACTION=Install instead: the bootstrapper
-    # downloads its payload inline and installs in the same run, with
-    # no media directory to poll for setup.exe. The whole install is
-    # one real process whose exit code and captured output drive
-    # everything. (Run 27 proved the bootstrapper accepts only its own
-    # /ACTION//MEDIAPATH//MEDIATYPE//Language settings — full setup.exe
-    # switches like /FEATURES are rejected — so if the direct install
-    # also forks and dies, the extracted setup.exe route is next.)
+    # /x:<dir> extracts the self-extracting installer without installing.
+    $extractDir = Join-Path $downloadDir 'SQLEXPR-extracted'
+    New-Item -ItemType Directory -Force $extractDir | Out-Null
+    $setupExe = Join-Path $extractDir 'setup.exe'
+    if (-not (Test-Path $setupExe)) {
+        Write-Host "extracting SQLEXPR_x64_ENU.exe to $extractDir (/x)..."
+        $extractProc = Start-Process -FilePath $bootExe -ArgumentList ('/x:"' + $extractDir + '"') -NoNewWindow -PassThru -Wait
+        Write-Host "extract exit: $($extractProc.ExitCode)"
+        if (-not (Test-Path $setupExe)) {
+            $foundSetup = Get-ChildItem $extractDir -Recurse -Filter 'setup.exe' -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
+            if ($foundSetup) { $setupExe = $foundSetup }
+        }
+        if (-not (Test-Path $setupExe)) { throw "extraction produced no setup.exe under $extractDir (exit $($extractProc.ExitCode))" }
+    }
+    Write-Host "setup.exe: $setupExe sha256=$((Get-FileHash $setupExe -Algorithm SHA256).Hash)"
+
     $installLogDir = Join-Path $downloadDir 'install-logs'
     New-Item -ItemType Directory -Force $installLogDir | Out-Null
-    $bootArgs = '/quiet /ACTION=Install /FEATURES=SQLEngine /INSTANCENAME=MSSQLLocalDB ' +
+    $setupArgs = '/Q /ACTION=Install /FEATURES=SQLEngine /INSTANCENAME=MSSQLLocalDB ' +
         '/SQLSVCACCOUNT="NT AUTHORITY\NETWORK SERVICE" /SQLSYSADMINACCOUNTS="BUILTIN\Administrators" ' +
-        '/TCPENABLED=0 /SUPPRESSREBOOT /Language=en-US /LOGPATH="' + $installLogDir + '"'
-    Write-Host "installing SQL Server Express LocalDB (silent, direct): $bootExe $bootArgs"
-    $bootOutFile = Join-Path $downloadDir 'bootstrapper-install.out.txt'
-    $bootErrFile = Join-Path $downloadDir 'bootstrapper-install.err.txt'
-    $bootProc = Start-Process -FilePath $bootExe -ArgumentList $bootArgs `
-        -RedirectStandardOutput $bootOutFile -RedirectStandardError $bootErrFile `
+        '/TCPENABLED=0 /SUPPRESSREBOOT /LOGPATH="' + $installLogDir + '"'
+    Write-Host "installing SQL Server Express LocalDB (silent): $setupExe $setupArgs"
+    $installOutFile = Join-Path $downloadDir 'express-install.out.txt'
+    $installErrFile = Join-Path $downloadDir 'express-install.err.txt'
+    $installProc = Start-Process -FilePath $setupExe -ArgumentList $setupArgs `
+        -RedirectStandardOutput $installOutFile -RedirectStandardError $installErrFile `
         -NoNewWindow -PassThru -Wait
-    Write-Host "express install exit: $($bootProc.ExitCode)"
-    foreach ($capFile in @($bootOutFile, $bootErrFile)) {
+    Write-Host "express install exit: $($installProc.ExitCode)"
+    foreach ($capFile in @($installOutFile, $installErrFile)) {
         if (Test-Path $capFile) {
             $capText = Get-Content $capFile -Raw -ErrorAction SilentlyContinue
             if ($capText) { Write-Host "--- $capFile ---`n$capText" }
         }
     }
-    if ($bootProc.ExitCode -ne 0) {
-        Get-ChildItem $installLogDir -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  install log: $($_.FullName) ($($_.Length) bytes)" }
-        throw "Express direct install failed (exit $($bootProc.ExitCode)); logs under $installLogDir and the bootstrapper output above"
-    }
-    Write-Host "Express installed:"
     Get-ChildItem $installLogDir -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  install log: $($_.FullName) ($($_.Length) bytes)" }
+    if ($installProc.ExitCode -ne 0) {
+        throw "Express install failed (exit $($installProc.ExitCode)); logs under $installLogDir and the setup output above"
+    }
+    Write-Host "Express installed."
 }
 
 function Write-LocalDbInventory {
