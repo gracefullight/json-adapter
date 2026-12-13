@@ -356,7 +356,7 @@ try {
   연결은 `hosts.<name>` 아래에 둡니다 (`dsn`, `user`, `password`, 선택적 연결별 `idempotency_table`).
 - **.NET** (`JsonAdapter` 섹션): `Connections`, `Queries`, `Manifest`, `QueryTimeout`이 `JsonAdapter` 바로 아래에 있습니다.
 - **JSP**: 허용 목록은 `hosts.<name>.queries`, `queryManifest`와 `queryTimeout`은 최상위입니다.
-- **Classic ASP**: `cfg("queries")`(`JaV3QueryDef` 항목), `cfg("connections")`, 최상위 `query_manifest` / `query_timeout`.
+- **Classic ASP**: `cfg("queries")`(`JaQueryDef` 항목), `cfg("connections")`, 최상위 `query_manifest` / `query_timeout`.
 
 PHP와 .NET 어댑터는 이 저장소에 포함되어 있습니다. 요청 규격과 모든 어댑터가 따르는
 보안 규칙은 [docs/backend-contract.md](docs/backend-contract.md)에서, PHP 어댑터
