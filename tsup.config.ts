@@ -5,7 +5,7 @@ const pkg = JSON.parse(readFileSync('./package.json', 'utf8')) as {
   version: string;
 };
 
-const banner = `/*! JsonAdapter ${pkg.version} | (c) Eunkwang Shin (GracefulLight) | Apache-2.0 */`;
+const banner = `/*! JsonAdapter ${pkg.version} | (c) Eunkwang Shin (GracefulLight) | MITNC-1.0 */`;
 
 export default defineConfig({
   // Named entry so output files are dist/json-adapter.* — the names

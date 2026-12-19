@@ -173,8 +173,8 @@ info:
     name: JsonAdapter
     url: https://github.com/gracefullight/json-adapter
   license:
-    name: Apache-2.0
-    url: https://www.apache.org/licenses/LICENSE-2.0
+    name: MIT + NO CLAUDE License (MITNC-1.0)
+    url: https://github.com/gracefullight/json-adapter/blob/main/LICENSE
   version: 3.3.0
 
 externalDocs:

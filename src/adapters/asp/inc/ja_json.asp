@@ -2,7 +2,7 @@
 ' Minimal JSON reader/writer for the JsonAdapter Classic ASP adapter.
 '
 ' This file is original to this adapter and released under the repository
-' license (Apache-2.0). It is intentionally small and documented because
+' license (MITNC-1.0). It is intentionally small and documented because
 ' Classic ASP has no built-in JSON support.
 '
 ' Reader:
