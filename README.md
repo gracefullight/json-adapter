@@ -556,4 +556,4 @@ to its branch (`git commit --allow-empty -m "ci: trigger checks"`).
 
 MIT + NO CLAUDE License (MITNC-1.0). See [LICENSE](LICENSE).
 
-Versions before 2026-12-20 (up to the last released 3.x version at that date) were released under Apache-2.0; see [LICENSES/Apache-2.0.txt](LICENSES/Apache-2.0.txt).
+Versions before 2026-12-20 (up to the last released 3.x version at that date) were released under Apache-2.0.

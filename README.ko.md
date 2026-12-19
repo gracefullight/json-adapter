@@ -532,4 +532,4 @@ provenance가 자동으로 붙습니다. 그 버전이 이미 npm에 있으면(�
 
 MIT + NO CLAUDE License (MITNC-1.0). [LICENSE](LICENSE)를 참고하세요.
 
-2026-12-20 이전 버전(그 시점의 마지막 3.x 릴리스까지)은 Apache-2.0으로 배포되었습니다. [LICENSES/Apache-2.0.txt](LICENSES/Apache-2.0.txt)를 참고하세요.
+2026-12-20 이전 버전(그 시점의 마지막 3.x 릴리스까지)은 Apache-2.0으로 배포되었습니다.
