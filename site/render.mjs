@@ -262,7 +262,7 @@ export function renderPage({ locale, slug, basePath, header }) {
     esc(localeContent.backToIndex) +
     '</a></p>\n' +
     '</main>\n' +
-    '<footer><p>JsonAdapter — Apache-2.0. <a href="' +
+    '<footer><p>JsonAdapter — MIT + NO CLAUDE License (MITNC-1.0). <a href="' +
     repoBase +
     '">github.com/gracefullight/json-adapter</a></p></footer>\n' +
     '<script src="' +

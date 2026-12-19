@@ -2,7 +2,7 @@
   "name": "@gracefullight/json-adapter",
   "version": "3.8.0",
   "description": "Query your database from the frontend with a single JavaScript file. Backend adapters for PHP, Classic ASP, JSP and .NET.",
-  "license": "Apache-2.0",
+  "license": "SEE LICENSE IN LICENSE",
   "author": "Eunkwang Shin <11773683+gracefullight@users.noreply.github.com>",
   "homepage": "https://github.com/gracefullight/json-adapter#readme",
   "repository": {
