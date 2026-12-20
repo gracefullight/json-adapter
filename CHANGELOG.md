@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.9.0](https://github.com/gracefullight/json-adapter/compare/v3.8.0...v3.9.0) (2026-12-20)
+
+
+### Bug Fixes
+
+* change the license to MITNC-1.0 ([83b7892](https://github.com/gracefullight/json-adapter/commit/83b78924389bc8d6732412edaeabf69acf2bedea))
+
 ## [3.8.0](https://github.com/gracefullight/json-adapter/compare/v3.7.0...v3.8.0) (2026-12-13)
 
 
